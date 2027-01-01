@@ -27,6 +27,17 @@ export function setUp(helpers) {
     tell('');
     if (await saveBackup(notes, help)) drawBackup();
   });
+  // Sends only the app's address, never a note.
+  $('send-link').addEventListener('click', async () => {
+    const said = $('share-result'), url = new URL('./', location.href).href;
+    said.textContent = '';
+    if (navigator.share) {
+      try { await navigator.share({ title: document.title, url }); return; }
+      catch (error) { if (error.name === 'AbortError') return; }
+    }
+    try { await navigator.clipboard.writeText(url); said.textContent = 'Link copied'; }
+    catch { said.textContent = url; }
+  });
   $('restore').addEventListener('click', () => $('restore-file').click());
   $('restore-file').addEventListener('change', async () => {
     const file = $('restore-file').files[0];
@@ -56,6 +67,7 @@ export async function loadPast(day) {
   month = day.slice(0, 7);
   complete = !failed;
   tell('');
+  $('share-result').textContent = '';
   return !failed;
 }
 
@@ -74,7 +86,7 @@ export function drawPast() {
   $('before').hidden = $('after').hidden = $('month').hidden = searching;
   $('after').disabled = month >= now.slice(0, 7);
   $('clear').hidden = !searching;
-  $('look').hidden = $('backup').hidden = searching;
+  $('look').hidden = $('backup').hidden = $('share').hidden = searching;
   drawBackup();
   if (searching) drawResults(); else { drawMonth(now); drawList(); }
 }

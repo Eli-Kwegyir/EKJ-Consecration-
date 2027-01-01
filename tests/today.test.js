@@ -8,6 +8,8 @@ const phone = { ...devices['iPhone 14'], defaultBrowserType: undefined };
 const tests = [];
 // Presses a button on the formatting bar. Highlight opens its colours: yellow, or None when it is on.
 async function press(page, t, mark) {
+  // selectionchange arrives a moment after the selection does
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))));
   const on = await page.getAttribute(`[data-tool=${t}]`, 'aria-pressed') === 'true';
   await page.click(`[data-tool=${t}]`);
   if (t === 'highlight') await page.click(`[data-mark="${mark ?? (on ? 0 : 1)}"]`);
@@ -483,6 +485,26 @@ test('five highlight colours, changed and removed', async ({ page, shot }) => {
   await page.waitForSelector('#main:not([hidden])');
   assert.deepEqual((await look()).map((r) => r[1]), [1, 4, 0, 4, 5]);
 }, fakeKeyboard);
+test('share the app: the address only, then a copy when sharing is missing', async ({ page, shot }) => {
+  await seed(page, SAMPLE);
+  await page.click('#all');
+  await page.waitForSelector('#past:not([hidden])');
+  const home = await page.evaluate(() => new URL('./', location.href).href);
+  await page.evaluate(() => { navigator.share = async (data) => { window.sent = data; if (window.cancel) throw new DOMException('', 'AbortError'); }; });
+  await page.click('#send-link');
+  assert.deepEqual(await page.evaluate(() => window.sent), { title: await page.title(), url: home });
+  await page.evaluate(() => { window.cancel = true; });
+  await page.click('#send-link');
+  assert.equal(await page.textContent('#share-result'), '');
+  await page.locator('#share').scrollIntoViewIfNeeded();
+  await shot('share');
+  await page.evaluate(() => { navigator.share = undefined; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.copied = t; } } }); });
+  await page.click('#send-link');
+  await page.waitForFunction(() => document.getElementById('share-result').textContent === 'Link copied');
+  assert.equal(await page.evaluate(() => window.copied), home);
+  await page.fill('#search', 'quiet');
+  await page.waitForSelector('#share', { state: 'hidden' });
+}, standalone);
 test('app colours: choose, remember, and keep any colour readable', async ({ page, shot }) => {
   await seed(page, SAMPLE);
   const band = () => page.evaluate(() => getComputedStyle(document.getElementById('top')).backgroundColor);
@@ -599,7 +621,7 @@ test('a long note grows the page and nothing runs off a small phone', async ({ p
   await new Promise((r) => setTimeout(r, 800));
   const browser = await chromium.launch();
   let failed = 0;
-  await Promise.all(tests.map(async ({ name, run, setup }) => {
+  const go = async ({ name, run, setup }) => {
     const context = await browser.newContext(phone);
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
@@ -619,7 +641,11 @@ test('a long note grows the page and nothing runs off a small phone', async ({ p
       console.log('ok  ', name);
     } catch (e) { failed++; console.log('FAIL', name, '\n    ', e.message.slice(0, 600), errors); }
     await context.close();
-  }));
+  };
+  // Eight at a time, then the speed test with the machine to itself.
+  const timed = tests.filter((t) => t.name.includes('stays quick')), queue = tests.filter((t) => !timed.includes(t));
+  await Promise.all(Array.from({ length: 8 }, async () => { while (queue.length) await go(queue.shift()); }));
+  for (const t of timed) await go(t);
   await browser.close();
   server.kill();
   process.exit(failed ? 1 : 0);

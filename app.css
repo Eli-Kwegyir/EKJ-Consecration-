@@ -82,11 +82,11 @@ h1{font-size:20px;line-height:1.2;font-weight:600}
 #colours label:not(.chosen) .swatch::before{border:1.5px dashed var(--soft);background:linear-gradient(var(--ink),var(--ink)) center/12px 1.5px no-repeat,linear-gradient(var(--ink),var(--ink)) center/1.5px 12px no-repeat}
 #any{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;opacity:0;cursor:pointer}
 #colours label:has(:focus-visible){outline:2px solid currentColor;outline-offset:2px}
-#backup{margin-top:32px}
-#look h2,#backup h2{font-size:17px}
-#backup p{font-size:15px;color:var(--soft)}
-#backup #backup-result{margin-top:8px;color:var(--ink)}
-#backup-info:empty,#backup-result:empty{display:none}
+#backup,#share{margin-top:32px}
+#look h2,#backup h2,#share h2{font-size:17px}
+#backup p,#share p{font-size:15px;color:var(--soft)}
+#backup #backup-result,#share #share-result{margin-top:8px;color:var(--ink)}
+#backup-info:empty,#backup-result:empty,#share-result:empty{display:none}
 .pair{display:flex;gap:28px;margin-top:4px}
 .pair button:disabled{color:var(--soft);font-weight:400;cursor:default}
 #foot{flex:none;border-top:1px solid var(--line);padding:10px 0 max(10px,env(safe-area-inset-bottom))}
