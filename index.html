@@ -26,16 +26,21 @@
 <header id="top">
   <div class="wrap bar">
     <h1 id="day-title" tabindex="-1"></h1>
+    <div class="actions">
+    <button type="button" id="all" aria-label="All days"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16v13H4zM4 10.5h16M8 4v4M16 4v4"/></svg></button>
+    <button type="button" id="before" aria-label="Month before" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg></button>
+    <button type="button" id="after" aria-label="Month after" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6"/></svg></button>
     <button type="button" id="theme" aria-label="Dark mode">
       <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>
       <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3 7 7M17 17l1.7 1.7M18.7 5.3 17 7M7 17l-1.7 1.7"/></svg>
     </button>
+    </div>
   </div>
 </header>
-<div id="strip"><div class="wrap"><div id="week" role="group" aria-label="This week"></div></div></div>
+<div id="strip"><div class="wrap"><div id="week" role="group" aria-label="This week"></div><div id="month" role="group" aria-label="Days of the month" hidden></div></div></div>
 
 <div id="scroll">
-<main class="wrap" id="main" hidden>
+<div class="wrap" id="notices">
   <div id="install" class="notice" hidden>
     <p><strong>Add this to your Home Screen before you write.</strong></p>
     <p>In Safari, tap Share, then Add to Home Screen, and open it from there. Notes written here in Safari will not appear in the Home Screen app.</p>
@@ -44,7 +49,9 @@
     <p id="problem-text"></p>
     <button type="button" id="copy" class="plain">Copy my words</button>
   </div>
+</div>
 
+<main class="wrap" id="main" hidden>
   <div id="kinds" role="group" aria-label="Kind of session">
     <button type="button" data-kind="Meditation">Meditation</button>
     <button type="button" data-kind="Prayer">Prayer</button>
@@ -66,6 +73,19 @@
     <button type="button" id="new" class="primary">New session</button>
   </section>
 </main>
+
+<section class="wrap" id="past" aria-label="All days" hidden>
+  <div class="search">
+    <input id="search" type="search" aria-label="Search your notes" placeholder="Search your notes" autocomplete="off" autocapitalize="none" enterkeyhint="search">
+    <button type="button" id="clear" class="plain" hidden>Clear</button>
+  </div>
+  <p id="notes-info" role="status"></p>
+  <div id="notes"></div>
+</section>
+</div>
+
+<div id="foot" hidden>
+  <div class="wrap"><button type="button" id="write" class="primary">Write today</button></div>
 </div>
 
 <div id="tools" role="toolbar" aria-label="Formatting" hidden>

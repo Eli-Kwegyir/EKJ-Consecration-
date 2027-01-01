@@ -1,5 +1,6 @@
 import { between, remove, save, saveDraft } from './store.js';
 import { apply, fromPlain, keepSimple, read, state, toPlain, write } from './format.js';
+import { clearSearch, drawPast, loadPast, setUp } from './past.js';
 
 const $ = (id) => document.getElementById(id);
 const OPEN = 'consecration.open', KIND = 'consecration.kind';
@@ -22,6 +23,7 @@ let knownToday = day;
 let kind = 'Meditation'; // the page on screen
 let sessions = [];      // everything written this week
 let current = null;     // the session in the editor, or null when none is open
+let past = false;        // whether all days are on screen
 let lastEdit = 0;
 let saveTimer = 0;
 let loadFailed = false;
@@ -39,25 +41,31 @@ const recallOpen = () => { try { return localStorage.getItem(OPEN); } catch { re
 /* Drawing */
 
 function drawHeader() {
-  $('day-title').textContent = `${show(fromIso(day), { weekday: 'long' })}, ${show(fromIso(day), { day: 'numeric', month: 'long' })}`;
-  const now = today();
-  $('week').replaceChildren(...weekOf(day).map((date) => {
-    const d = fromIso(date), has = sessions.some((s) => s.date === date && !blank(s));
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.disabled = date > now;
-    button.classList.toggle('has', has);
-    button.setAttribute('aria-pressed', date === day);
-    button.setAttribute('aria-label', show(d, { weekday: 'long', day: 'numeric', month: 'long' }) + (has ? ', has notes' : ''));
-    for (const [name, words] of [['letter', show(d, { weekday: 'narrow' })], ['number', d.getDate()], ['mark', '']]) {
-      const span = document.createElement('span');
-      span.className = name;
-      span.textContent = words;
-      button.append(span);
-    }
-    button.addEventListener('click', () => goTo(date));
-    return button;
-  }));
+  const otherYear = day.slice(0, 4) !== today().slice(0, 4);
+  $('day-title').textContent = `${show(fromIso(day), { weekday: otherYear ? 'short' : 'long' })}, ${show(fromIso(day), { day: 'numeric', month: 'long', ...(otherYear && { year: 'numeric' }) })}`;
+  $('week').replaceChildren(...weekOf(day).map((date) => dateButton(date, {
+    letter: show(fromIso(date), { weekday: 'narrow' }),
+    has: sessions.some((s) => s.date === date && !blank(s)),
+    chosen: date === day,
+  })));
+}
+
+function dateButton(date, { letter, has, chosen }) {
+  const d = fromIso(date), button = document.createElement('button');
+  button.type = 'button';
+  button.disabled = date > today();
+  button.classList.toggle('has', has);
+  button.setAttribute('aria-pressed', chosen);
+  button.setAttribute('aria-label', show(d, { weekday: 'long', day: 'numeric', month: 'long' }) + (has ? ', has notes' : ''));
+  for (const [name, words] of [['letter', letter], ['number', d.getDate()], ['mark', '']]) {
+    if (words === undefined) continue;
+    const span = document.createElement('span');
+    span.className = name;
+    span.textContent = words;
+    button.append(span);
+  }
+  button.addEventListener('click', () => goTo(date));
+  return button;
 }
 
 function drawSessions() {
@@ -149,14 +157,38 @@ function close() {
   $('day-title').focus({ preventScroll: true });
 }
 
-async function goTo(date) {
+// Shows one day. With a note, opens that note.
+async function goTo(date, note) {
   leave();
   day = date;
   await load();
+  showPast(false);
+  if (note) {
+    setKind(kindOf(note));
+    edit(sessions.find((s) => s.id === note.id));
+    $('scroll').scrollTop = 0;
+    return;
+  }
   // If this page is empty that day but another has notes, show the one with notes.
   if (!written().length) setKind(KINDS.find((k) => written(k).length) ?? kind);
   if (day === today() && !written().length) edit();
   else close();
+}
+
+function showPast(on) {
+  past = on;
+  for (const id of ['past', 'foot', 'month', 'before', 'after']) $(id).hidden = !on;
+  for (const id of ['main', 'week', 'all']) $(id).hidden = on;
+}
+
+async function openPast() {
+  leave();
+  loadFailed = !await loadPast(day);
+  showPast(true);
+  drawPast();
+  drawProblem();
+  $('scroll').scrollTop = 0;
+  $('day-title').focus({ preventScroll: true });
 }
 
 function setKind(name) {
@@ -328,9 +360,16 @@ document.addEventListener('visibilitychange', () => {
   if (screenView) fitKeyboard();
   // A new day has begun. Move to it, unless you were writing within the last half hour.
   if (today() !== knownToday && Date.now() - lastEdit > IDLE) { knownToday = today(); goTo(knownToday); }
+  else if (past) drawPast();
   else drawHeader();
 });
 addEventListener('pagehide', () => { readFields(); flush(); });
+
+/* All days */
+
+setUp({ iso, fromIso, show, today, kindOf, dateButton, open: (note) => goTo(note.date, note) });
+$('all').addEventListener('click', openPast);
+$('write').addEventListener('click', () => { clearSearch(); goTo(today()); });
 
 /* Start */
 

@@ -230,6 +230,113 @@ test('italic and underline are kept, alone and together', async ({ page, shot })
   await page.waitForSelector('#text');
   assert.equal(await look(), want);
 }, fakeKeyboard);
+const seed = async (page, list) => {
+  await page.evaluate((list) => list.forEach(([date, kind, about, text], i) => localStorage.setItem('consecration.draft.s' + i,
+    JSON.stringify({ id: 's' + i, date, kind, about, text, createdAt: new Date(date + 'T07:00').getTime() + i, updatedAt: 1 }))), list);
+  await page.reload();
+  await page.waitForSelector('#text');
+};
+const SAMPLE = [
+  ['2026-12-31', 'Prayer', 'Giving thanks for the year', 'Went back through the months one at a time.'],
+  ['2026-12-31', 'Dream or vision', '', 'A wide field at dawn\nNobody else was there.'],
+  ['2026-12-30', 'Meditation', 'Psalm 46', 'Stayed with the words “be still” for most of it. God’s quiet.'],
+  ['2026-12-25', 'Meditation', 'Luke 2', 'Read it slowly, twice. ' + 'Before anyone was up. '.repeat(10) + 'Then José called about the café.'],
+  ['2026-11-08', 'Holy Spirit', 'Asking about the next step', 'Mostly quiet.'],
+  ['2025-03-02', 'Prayer', 'Family', 'Prayed for each person by name.'],
+];
+const standalone = async (page) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+};
+test('all days: month calendar, list, opening a note and coming back', async ({ page, shot }) => {
+  await seed(page, SAMPLE);
+  await page.fill('#text', 'Today');
+  await page.click('#all');
+  await page.waitForSelector('#past:not([hidden])');
+  assert.equal(await page.textContent('#day-title'), 'January 2027');
+  assert.equal(await page.locator('#notes button').count(), 1);
+  assert(await page.isDisabled('#after'));
+  await page.click('#before');
+  assert.equal(await page.textContent('#day-title'), 'December 2026');
+  assert.equal(await page.locator('#notes button').count(), 4);
+  assert.deepEqual(await page.locator('#notes .day').allTextContents(), ['31', '', '30', '25']);
+  assert.deepEqual(await page.locator('#month .has .number').allTextContents(), ['25', '30', '31']);
+  // 1 December 2026 is a Tuesday: seven letters, one gap, then the 1st
+  assert.equal(await page.textContent('#month > :nth-child(9) .number'), '1');
+  await shot('past');
+  await page.click('#theme'); await shot('past-dark');
+  await page.click('#notes button:nth-child(2)');
+  await page.waitForSelector('#main:not([hidden])');
+  assert.equal(await page.textContent('#day-title'), 'Thu, 31 December 2026');
+  assert.match(await page.innerText('#text'), /^A wide field/);
+  assert.equal(await page.getAttribute('[data-kind="Dream or vision"]', 'aria-pressed'), 'true');
+  await page.click('#text'); await page.keyboard.press('Control+End'); await page.keyboard.type(' Edited');
+  await page.click('#all');
+  await page.click('#month button:has-text("30")');
+  await page.waitForSelector('#sessions button');
+  assert.equal(await page.textContent('#sessions .title'), 'Psalm 46');
+  await page.click('#all');
+  await page.click('#before');
+  await page.waitForSelector('#notes button');
+  await page.click('#write');
+  await page.waitForFunction(() => document.getElementById('day-title').textContent === 'Friday, 1 January');
+  await page.click('#all');
+  await page.fill('#search', 'edited');
+  assert.equal(await page.locator('#notes button').count(), 1);
+}, standalone);
+test('search finds words, kinds, dates, accents and apostrophes', async ({ page, shot }) => {
+  await seed(page, SAMPLE);
+  await page.click('#all');
+  const find = async (words) => { await page.fill('#search', words); return page.locator('#notes .title').allTextContents(); };
+  assert.deepEqual(await find('still'), ['Psalm 46']);
+  assert.deepEqual(await find("god's"), ['Psalm 46']);
+  assert.deepEqual(await find('cafe JOSE'), ['Luke 2']);
+  assert.match(await page.textContent('#notes .glimpse'), /^….*José called about the café\.$/);
+  assert.deepEqual(await find('dream'), ['A wide field at dawn']);
+  assert.deepEqual(await find('march 2025'), ['Family']);
+  assert.deepEqual(await find('quiet'), ['Psalm 46', 'Asking about the next step']);
+  await shot('search');
+  await find('zebra');
+  assert.equal(await page.textContent('#notes-info'), 'Nothing found for “zebra”. Try fewer words.');
+  await shot('search-none');
+  await page.click('#clear');
+  assert(await page.isVisible('#month'));
+  await find('<img src=x>');
+  assert.equal(await page.locator('#past img').count(), 0);
+  await find('family');
+  await page.click('#notes button');
+  await page.waitForFunction(() => document.getElementById('day-title').textContent === 'Sun, 2 March 2025');
+  assert.match(await page.innerText('#text'), /^Prayed/);
+}, standalone);
+test('all days when nothing is written', async ({ page, shot }) => {
+  await page.click('#all');
+  await page.waitForSelector('#past:not([hidden])');
+  assert.match(await page.textContent('#notes-info'), /^Nothing written yet/);
+  await shot('past-empty');
+}, standalone);
+test('a year of daily notes stays quick', async ({ page }) => {
+  await page.evaluate(() => new Promise((done) => {
+    const open = indexedDB.open('consecration-notes', 1);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('sessions', 'readwrite');
+      for (let i = 0; i < 1000; i++) {
+        const d = new Date(2026, 11, 31 - (i >> 1), 12), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        tx.objectStore('sessions').put({ id: 'y' + i, date, kind: 'Prayer', about: 'Day ' + i, text: 'Some quiet words here. '.repeat(60), createdAt: i, updatedAt: 1 });
+      }
+      tx.oncomplete = done;
+    };
+  }));
+  const took = await page.evaluate(async () => {
+    const t = (await import('./app.js'), performance).now.bind(performance);
+    const a = t(); document.getElementById('all').click();
+    while (document.getElementById('past').hidden) await new Promise((r) => setTimeout(r, 5));
+    const b = t(), s = document.getElementById('search'); s.value = 'quiet'; s.dispatchEvent(new Event('input'));
+    return [b - a, t() - b];
+  });
+  console.log('     opening and searching 1000 notes, ms:', took.map(Math.round).join(', '));
+  assert.equal(await page.textContent('#notes-info'), '1000 notes. Showing the newest 100.');
+  assert(took[0] < 2000 && took[1] < 300);
+});
 test('pasted web text becomes plain words', async ({ page }) => {
   await page.click('#text');
   await page.evaluate(() => {
