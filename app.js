@@ -1,0 +1,251 @@
+import { between, remove, save, saveDraft } from './store.js';
+
+const $ = (id) => document.getElementById(id);
+const OPEN = 'consecration.open';
+const IDLE = 30 * 60 * 1000;
+
+// Dates are always the phone's own calendar date, never UTC.
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const fromIso = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d, 12); };
+const show = (d, options) => new Intl.DateTimeFormat('en-GB', options).format(d);
+const today = () => iso(new Date());
+function weekOf(day) {
+  const d = fromIso(day);
+  d.setDate(d.getDate() - (d.getDay() + 6) % 7);
+  return Array.from({ length: 7 }, () => { const s = iso(d); d.setDate(d.getDate() + 1); return s; });
+}
+
+let day = today();      // the date on screen
+let knownToday = day;
+let sessions = [];      // everything written this week
+let current = null;     // the session in the editor, or null when none is open
+let lastEdit = 0;
+let saveTimer = 0;
+let loadFailed = false;
+let saveFailed = false;
+let drafted = true;     // whether the quick draft was kept
+
+const blank = (s) => !s.text.trim() && !s.about.trim();
+const makeId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+const rememberOpen = (id) => { try { id ? localStorage.setItem(OPEN, id) : localStorage.removeItem(OPEN); } catch {} };
+const recallOpen = () => { try { return localStorage.getItem(OPEN); } catch { return null; } };
+
+/* Drawing */
+
+function drawHeader() {
+  $('day-title').textContent = `${show(fromIso(day), { weekday: 'long' })}\n${show(fromIso(day), { day: 'numeric', month: 'long' })}`;
+  const now = today();
+  $('week').replaceChildren(...weekOf(day).map((date) => {
+    const d = fromIso(date), has = sessions.some((s) => s.date === date && !blank(s));
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.disabled = date > now;
+    button.classList.toggle('has', has);
+    button.setAttribute('aria-pressed', date === day);
+    button.setAttribute('aria-label', show(d, { weekday: 'long', day: 'numeric', month: 'long' }) + (has ? ', has notes' : ''));
+    for (const [name, words] of [['letter', show(d, { weekday: 'narrow' })], ['number', d.getDate()], ['mark', '']]) {
+      const span = document.createElement('span');
+      span.className = name;
+      span.textContent = words;
+      button.append(span);
+    }
+    button.addEventListener('click', () => goTo(date));
+    return button;
+  }));
+}
+
+function drawSessions() {
+  const rows = sessions.filter((s) => s.date === day && s !== current && !blank(s));
+  $('sessions').replaceChildren(...rows.map((s) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    const title = document.createElement('span');
+    title.className = 'title';
+    title.textContent = s.about.trim() || s.text.trim().split('\n')[0];
+    const meta = document.createElement('span');
+    meta.className = 'meta';
+    const made = new Date(s.createdAt);
+    const time = iso(made) === s.date ? show(made, { hour: 'numeric', minute: '2-digit', hour12: true }) : '';
+    meta.textContent = [s.kind, time].filter(Boolean).join(', ') || 'Added later';
+    button.append(title, meta);
+    button.addEventListener('click', () => { leave(); edit(s); scrollTo(0, 0); });
+    return button;
+  }));
+  $('empty').hidden = rows.length > 0;
+}
+
+function drawEditorState() {
+  const empty = !current || blank(current);
+  $('done').hidden = $('delete').hidden = empty;
+  for (const button of $('kinds').children) button.setAttribute('aria-pressed', button.dataset.kind === current?.kind);
+}
+
+function drawProblem() {
+  $('problem').hidden = !(saveFailed || loadFailed);
+  $('copy').hidden = !saveFailed;
+  $('problem-text').textContent = saveFailed
+    ? 'Your words are not being saved. Copy them somewhere safe before you close this.'
+    : 'Your earlier notes could not be opened. They have not been deleted. Close the app fully and open it again.';
+}
+
+/* Opening and closing a session */
+
+function edit(session) {
+  current = session ?? { id: makeId(), date: day, kind: '', about: '', text: '', createdAt: Date.now(), updatedAt: 0 };
+  $('about').value = current.about;
+  $('text').value = current.text;
+  $('mirror').textContent = current.text + '\n';
+  $('status').textContent = blank(current) ? 'Saves as you write' : 'Saved on this device';
+  rememberOpen(blank(current) ? null : current.id);
+  $('editor').hidden = false;
+  $('closed').hidden = true;
+  drawEditorState();
+  drawSessions();
+}
+
+// Puts the open session safely away without changing what is on screen.
+function leave() {
+  if (!current) return;
+  readFields();
+  const session = current;
+  flush();
+  current = null;
+  rememberOpen(null);
+  if (blank(session)) {
+    sessions = sessions.filter((s) => s !== session);
+    if (session.updatedAt) remove(session.id).catch(() => {});
+  }
+}
+
+function close() {
+  document.activeElement?.blur();
+  leave();
+  $('editor').hidden = true;
+  $('closed').hidden = false;
+  drawHeader();
+  drawSessions();
+  scrollTo(0, 0);
+  $('day-title').focus({ preventScroll: true });
+}
+
+async function goTo(date) {
+  leave();
+  day = date;
+  await load();
+  const written = sessions.some((s) => s.date === day && !blank(s));
+  if (day === today() && !written) edit();
+  else close();
+}
+
+async function load() {
+  const week = weekOf(day);
+  const result = await between(week[0], week[6]);
+  sessions = result.sessions;
+  loadFailed = result.failed;
+  drawHeader();
+  drawProblem();
+}
+
+/* Saving */
+
+// Reads what is on screen. The writing area is never changed while you type or dictate.
+function readFields() {
+  if (!current) return;
+  const about = $('about').value, text = $('text').value;
+  if (about === current.about && text === current.text) return;
+  current.about = about;
+  current.text = text;
+  $('mirror').textContent = text + '\n';
+  changed();
+}
+
+function changed() {
+  const session = current;
+  if (blank(session) && !session.updatedAt) { drawEditorState(); return; }
+  const first = !session.updatedAt;
+  if (first) session.createdAt = Math.max(Date.now(), ...sessions.filter((s) => s.date === day).map((s) => s.createdAt + 1));
+  session.updatedAt = Math.max(Date.now(), session.updatedAt + 1);
+  lastEdit = Date.now();
+  if (!sessions.includes(session)) sessions.push(session);
+  rememberOpen(session.id);
+  if (first) drawHeader();
+  drawEditorState();
+  drafted = saveDraft(session);
+  $('status').textContent = 'Saving';
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flush, 400);
+}
+
+async function flush() {
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  const session = current;
+  if (!session?.updatedAt) return;
+  const stamp = session.updatedAt, hadDraft = drafted;
+  let stored = true;
+  try { await save(session); } catch { stored = false; }
+  saveFailed = !stored && !hadDraft;
+  drawProblem();
+  if (current === session && session.updatedAt === stamp)
+    $('status').textContent = saveFailed ? 'Not saved' : 'Saved on this device';
+}
+
+/* Events */
+
+for (const id of ['about', 'text'])
+  for (const type of ['input', 'change', 'blur', 'compositionend']) $(id).addEventListener(type, readFields);
+// Dictation does not always announce its last words, so also look once a second.
+setInterval(readFields, 1000);
+
+$('about').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('text').focus(); }
+});
+$('kinds').addEventListener('click', (e) => {
+  const kind = e.target.dataset.kind;
+  if (!kind) return;
+  readFields();
+  current.kind = current.kind === kind ? '' : kind;
+  changed();
+});
+$('done').addEventListener('click', close);
+$('new').addEventListener('click', () => { edit(); $('text').focus(); });
+$('delete').addEventListener('click', () => $('confirm').showModal());
+$('confirm-no').addEventListener('click', () => $('confirm').close());
+$('confirm-yes').addEventListener('click', async () => {
+  $('confirm').close();
+  clearTimeout(saveTimer);
+  const session = current;
+  try { await remove(session.id); }
+  catch { $('status').textContent = 'Could not delete. Try again.'; return; }
+  sessions = sessions.filter((s) => s !== session);
+  current = null;
+  rememberOpen(null);
+  close();
+});
+$('copy').addEventListener('click', async () => {
+  const words = [$('about').value, $('text').value].filter(Boolean).join('\n\n');
+  try { await navigator.clipboard.writeText(words); $('copy').textContent = 'Copied'; }
+  catch { $('text').focus(); $('text').select(); }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { readFields(); flush(); return; }
+  // A new day has begun. Move to it, unless you were writing within the last half hour.
+  if (today() !== knownToday && Date.now() - lastEdit > IDLE) { knownToday = today(); goTo(knownToday); }
+  else drawHeader();
+});
+addEventListener('pagehide', () => { readFields(); flush(); });
+
+/* Start */
+
+const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const isPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+$('install').hidden = installed || !isPhone;
+
+await load();
+// Return to an unfinished session if the phone closed the app partway. Otherwise a fresh page.
+edit(sessions.find((s) => s.id === recallOpen() && s.date === day));
+$('main').hidden = false;
+
+navigator.storage?.persist?.().catch(() => {});
+navigator.serviceWorker?.register('sw.js').catch(() => {});
