@@ -309,15 +309,23 @@ function fitKeyboard() {
   const root = document.documentElement, zoomed = Math.abs(screenView.scale - 1) > 0.01;
   const up = !zoomed && root.clientHeight - screenView.height > 120;
   const was = root.classList.contains('keyboard');
+  // iOS pushes the page up to make room for the keyboard. Follow it, then put it back afterwards.
+  if (!up && !zoomed && (scrollX || scrollY)) scrollTo(0, 0);
   root.style.setProperty('--height', `${screenView.height}px`);
-  root.style.setProperty('--top', `${screenView.pageTop ?? screenView.offsetTop}px`);
+  root.style.setProperty('--top', `${up ? screenView.pageTop : zoomed ? 0 : scrollY}px`);
   root.classList.toggle('keyboard', up);
   if (up && !was) requestAnimationFrame(followWords);
 }
-if (screenView) for (const type of ['resize', 'scroll']) screenView.addEventListener(type, fitKeyboard);
+if (screenView) {
+  for (const type of ['resize', 'scroll']) screenView.addEventListener(type, fitKeyboard);
+  addEventListener('scroll', fitKeyboard);
+  // iOS does not always report the keyboard closing, so check again once it has gone.
+  document.addEventListener('focusout', () => { for (const wait of [100, 400, 800]) setTimeout(fitKeyboard, wait); });
+}
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { readFields(); flush(); return; }
+  if (screenView) fitKeyboard();
   // A new day has begun. Move to it, unless you were writing within the last half hour.
   if (today() !== knownToday && Date.now() - lastEdit > IDLE) { knownToday = today(); goTo(knownToday); }
   else drawHeader();

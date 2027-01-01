@@ -1,8 +1,8 @@
 // Keeps the app's own files on the device so it opens without internet.
 // Change VERSION whenever any file changes. It never sees or stores notes.
-const VERSION = '4';
+const VERSION = '5';
 const CACHE = `consecration-app-${VERSION}`;
-const FILES = ['./', 'app.css', 'theme.js', 'app.js', 'store.js', 'format.js', 'manifest.webmanifest', 'fonts/latin.woff2', 'fonts/latin-ext.woff2', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+const FILES = ['./', 'app.css', 'theme.js', 'app.js', 'store.js', 'format.js', 'manifest.webmanifest', 'fonts/latin.woff2', 'fonts/latin-ext.woff2', 'fonts/latin-italic.woff2', 'fonts/latin-ext-italic.woff2', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
   self.skipWaiting(); // the new version shows the next time the app is opened

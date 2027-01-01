@@ -1,8 +1,11 @@
-// The writing area: plain lines with bold, highlight and bullets.
+// The writing area: plain lines with bold, italic, underline, highlight and bullets.
 // A note is stored as simple data, never as web page code:
-//   [{ bullet: true, runs: [{ t: 'words', b: 1, m: 1 }] }]   b = bold, m = highlighted
+//   [{ bullet: true, runs: [{ t: 'words', b: 1, m: 1 }] }]
+//   b = bold, i = italic, u = underlined, m = highlighted
 const MARK = 'rgb(242, 220, 140)'; // app.css matches this colour to keep the words readable
 const BLOCKS = new Set(['DIV', 'P', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'H1', 'H2', 'H3']);
+const LOOKS = ['b', 'i', 'u', 'm'];
+const TAGS = { B: 'b', STRONG: 'b', I: 'i', EM: 'i', U: 'u' };
 const isClear = (colour) => colour === 'transparent' || colour === 'initial' || /,\s*0\)$/.test(colour);
 
 export function read(root) {
@@ -13,8 +16,10 @@ export function read(root) {
     if (!t) return;
     start(style);
     const last = line.runs.at(-1);
-    if (last && !!last.b === style.b && !!last.m === style.m) { last.t += t; return; }
-    line.runs.push({ t, ...(style.b && { b: 1 }), ...(style.m && { m: 1 }) });
+    if (last && LOOKS.every((k) => !!last[k] === !!style[k])) { last.t += t; return; }
+    const run = { t };
+    for (const k of LOOKS) if (style[k]) run[k] = 1;
+    line.runs.push(run);
   };
   (function visit(parent, outer) {
     for (const node of parent.childNodes) {
@@ -28,9 +33,12 @@ export function read(root) {
       if (node.nodeType !== Node.ELEMENT_NODE) continue;
       if (node.tagName === 'BR') { start(outer); line = null; continue; }
       const style = { ...outer };
-      if (node.tagName === 'B' || node.tagName === 'STRONG') style.b = true;
-      const { fontWeight, backgroundColor } = node.style;
+      if (TAGS[node.tagName]) style[TAGS[node.tagName]] = true;
+      const { fontWeight, fontStyle, backgroundColor } = node.style;
+      const decoration = node.style.textDecorationLine || node.style.textDecoration;
       if (fontWeight) style.b = fontWeight === 'bold' || Number(fontWeight) >= 600;
+      if (fontStyle) style.i = fontStyle !== 'normal';
+      if (decoration?.includes('underline')) style.u = true;
       if (backgroundColor) style.m = !isClear(backgroundColor);
       if (node.tagName === 'LI') style.li = true;
       const block = BLOCKS.has(node.tagName);
@@ -38,7 +46,7 @@ export function read(root) {
       visit(node, style);
       if (block) line = null;
     }
-  })(root, { b: false, m: false, li: false });
+  })(root, {});
   return lines;
 }
 
@@ -47,10 +55,11 @@ export function write(root, lines) {
   let list = null;
   for (const { bullet, runs } of lines) {
     const row = document.createElement(bullet ? 'li' : 'div');
-    for (const { t, b, m } of runs) {
+    for (const { t, b, i, u, m } of runs) {
       let node = document.createTextNode(t);
       if (m) { const span = document.createElement('span'); span.style.backgroundColor = MARK; span.append(node); node = span; }
-      if (b) { const bold = document.createElement('b'); bold.append(node); node = bold; }
+      for (const [on, tag] of [[u, 'u'], [i, 'i'], [b, 'b']])
+        if (on) { const wrap = document.createElement(tag); wrap.append(node); node = wrap; }
       row.append(node);
     }
     if (!runs.length) row.append(document.createElement('br'));
@@ -79,21 +88,27 @@ function marked(node) {
 function stepOut() {
   const selection = getSelection(), caret = selection.getRangeAt(0), stretch = marked(caret.startContainer);
   if (!stretch) return;
+  const kept = ['bold', 'italic', 'underline'].filter((look) => document.queryCommandState(look));
   const rest = document.createRange();
   rest.setStart(caret.startContainer, caret.startOffset);
   rest.setEndAfter(stretch);
   const after = rest.extractContents(), stand = document.createTextNode('\u200b');
   if (after.textContent) stretch.after(stand, after); else stretch.after(stand);
   selection.collapse(stand, 1);
+  for (const look of kept) if (!document.queryCommandState(look)) document.execCommand(look);
 }
 
 export const state = {
   bold: () => document.queryCommandState('bold'),
+  italic: () => document.queryCommandState('italic'),
+  underline: () => document.queryCommandState('underline'),
   highlight: () => String(document.queryCommandValue('backColor')).replace(/\s/g, '').includes('242,220,140'),
   bullets: () => document.queryCommandState('insertUnorderedList'),
 };
 export const apply = {
   bold: () => document.execCommand('bold'),
+  italic: () => document.execCommand('italic'),
+  underline: () => document.execCommand('underline'),
   highlight: () => {
     const on = state.highlight(), selection = getSelection();
     if (on && selection.isCollapsed && marked(selection.anchorNode)) stepOut();
@@ -110,6 +125,6 @@ export function keepSimple(area) {
   });
   area.addEventListener('drop', (e) => e.preventDefault());
   area.addEventListener('beforeinput', (e) => {
-    if (/^format(?!Bold$)/.test(e.inputType) && !/BackColor|Remove/.test(e.inputType)) e.preventDefault();
+    if (/^format(?!(Bold|Italic|Underline)$)/.test(e.inputType) && !/BackColor|Remove/.test(e.inputType)) e.preventDefault();
   });
 }

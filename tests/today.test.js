@@ -144,6 +144,7 @@ test('the date stays in view while a long note scrolls', async ({ page, shot }) 
 const fakeKeyboard = (page) => page.addInitScript(() => {
   Object.defineProperty(navigator, 'standalone', { value: true });
   const view = Object.assign(new EventTarget(), { height: innerHeight, offsetTop: 0, scale: 1 });
+  Object.defineProperty(view, 'pageTop', { get: () => scrollY });
   Object.defineProperty(window, 'visualViewport', { value: view });
   window.keyboard = (up) => { view.height = up ? 440 : innerHeight; view.dispatchEvent(new Event('resize')); };
 });
@@ -191,6 +192,43 @@ test('with the keyboard up, the bar sits above it and the words stay in view', a
   await page.evaluate(() => { document.activeElement.blur(); keyboard(false); });
   await page.waitForSelector('#tools', { state: 'hidden' });
   assert(await page.isVisible('#strip'));
+}, fakeKeyboard);
+test('the app cannot get stuck pushed up after the keyboard closes', async ({ page }) => {
+  const top = () => page.evaluate(() => document.getElementById('top').getBoundingClientRect().top);
+  await page.click('#text');
+  await page.keyboard.type('Words');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), 0, 'there is empty space to slide into');
+  // Do what iOS does: push the page up for the keyboard, then leave it there
+  await page.evaluate(() => { const d = document.createElement('div'); d.style.cssText = 'position:absolute;top:0;height:3000px;width:1px'; document.body.append(d); });
+  await page.evaluate(() => { scrollTo(0, 180); keyboard(true); });
+  assert.equal(await top(), 0);
+  await page.evaluate(() => { document.activeElement.blur(); keyboard(false); });
+  assert.equal(await top(), 0);
+  assert.equal(await page.evaluate(() => scrollY), 0);
+  assert(await page.isVisible('#strip'));
+  // And if the closing is never announced
+  await page.click('#text');
+  await page.evaluate(() => { scrollTo(0, 180); visualViewport.height = innerHeight; document.activeElement.blur(); });
+  await page.waitForTimeout(500);
+  assert.equal(await top(), 0);
+  assert.equal(await page.evaluate(() => scrollY), 0);
+}, fakeKeyboard);
+test('italic and underline are kept, alone and together', async ({ page, shot }) => {
+  const tool = (t) => page.click(`[data-tool=${t}]`), type = (t) => page.keyboard.type(t);
+  await page.fill('#about', 'Psalm 46');
+  await page.click('#text');
+  await page.evaluate(() => keyboard(true));
+  await type('Be '); await tool('italic'); await type('still'); await tool('italic'); await type(' and ');
+  await tool('underline'); await type('know'); await tool('underline'); await type(' ');
+  for (const t of ['bold', 'italic', 'underline', 'highlight']) await tool(t);
+  await type('all'); await tool('highlight'); await type('three');
+  await shot('italic-underline');
+  const look = () => page.evaluate(async () => JSON.stringify((await import('./format.js')).read(document.getElementById('text'))[0].runs));
+  const want = JSON.stringify([{ t: 'Be ' }, { t: 'still', i: 1 }, { t: ' and ' }, { t: 'know', u: 1 }, { t: ' ' }, { t: 'all', b: 1, i: 1, u: 1, m: 1 }, { t: 'three', b: 1, i: 1, u: 1 }]);
+  assert.equal(await look(), want);
+  await page.reload();
+  await page.waitForSelector('#text');
+  assert.equal(await look(), want);
 }, fakeKeyboard);
 test('pasted web text becomes plain words', async ({ page }) => {
   await page.click('#text');
