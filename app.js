@@ -1,7 +1,14 @@
 import { between, remove, save, saveDraft } from './store.js';
 
 const $ = (id) => document.getElementById(id);
-const OPEN = 'consecration.open';
+const OPEN = 'consecration.open', KIND = 'consecration.kind';
+// Each kind is its own page, with its own question.
+const QUESTIONS = {
+  'Meditation': 'What is this meditation about?',
+  'Prayer': 'What is this prayer about?',
+  'Holy Spirit': 'What is this time with the Holy Spirit about?',
+  'Dream or vision': 'What was this dream or vision about?',
+};
 const IDLE = 30 * 60 * 1000;
 
 // Dates are always the phone's own calendar date, never UTC.
@@ -17,6 +24,7 @@ function weekOf(day) {
 
 let day = today();      // the date on screen
 let knownToday = day;
+let kind = 'Meditation'; // the page on screen
 let sessions = [];      // everything written this week
 let current = null;     // the session in the editor, or null when none is open
 let lastEdit = 0;
@@ -26,6 +34,8 @@ let saveFailed = false;
 let drafted = true;     // whether the quick draft was kept
 
 const blank = (s) => !s.text.trim() && !s.about.trim();
+const kindOf = (s) => s.kind || 'Meditation'; // the first version allowed notes with no kind
+const written = (k = kind) => sessions.filter((s) => s.date === day && kindOf(s) === k && !blank(s));
 const makeId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const rememberOpen = (id) => { try { id ? localStorage.setItem(OPEN, id) : localStorage.removeItem(OPEN); } catch {} };
 const recallOpen = () => { try { return localStorage.getItem(OPEN); } catch { return null; } };
@@ -33,7 +43,7 @@ const recallOpen = () => { try { return localStorage.getItem(OPEN); } catch { re
 /* Drawing */
 
 function drawHeader() {
-  $('day-title').textContent = `${show(fromIso(day), { weekday: 'long' })}\n${show(fromIso(day), { day: 'numeric', month: 'long' })}`;
+  $('day-title').textContent = `${show(fromIso(day), { weekday: 'long' })}, ${show(fromIso(day), { day: 'numeric', month: 'long' })}`;
   const now = today();
   $('week').replaceChildren(...weekOf(day).map((date) => {
     const d = fromIso(date), has = sessions.some((s) => s.date === date && !blank(s));
@@ -55,7 +65,7 @@ function drawHeader() {
 }
 
 function drawSessions() {
-  const rows = sessions.filter((s) => s.date === day && s !== current && !blank(s));
+  const rows = written().filter((s) => s !== current);
   $('sessions').replaceChildren(...rows.map((s) => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -66,18 +76,28 @@ function drawSessions() {
     meta.className = 'meta';
     const made = new Date(s.createdAt);
     const time = iso(made) === s.date ? show(made, { hour: 'numeric', minute: '2-digit', hour12: true }) : '';
-    meta.textContent = [s.kind, time].filter(Boolean).join(', ') || 'Added later';
+    meta.textContent = time || 'Added later';
     button.append(title, meta);
     button.addEventListener('click', () => { leave(); edit(s); scrollTo(0, 0); });
     return button;
   }));
   $('empty').hidden = rows.length > 0;
+  $('empty').textContent = `Nothing under ${kind} on this day.`;
 }
 
 function drawEditorState() {
   const empty = !current || blank(current);
   $('done').hidden = $('delete').hidden = empty;
-  for (const button of $('kinds').children) button.setAttribute('aria-pressed', button.dataset.kind === current?.kind);
+}
+
+function drawKinds() {
+  for (const button of $('kinds').children) {
+    const name = button.dataset.kind, has = written(name).length > 0;
+    button.setAttribute('aria-pressed', name === kind);
+    button.setAttribute('aria-label', name + (has ? ', has notes' : ''));
+    button.classList.toggle('has', has);
+  }
+  $('about-label').textContent = QUESTIONS[kind];
 }
 
 function drawProblem() {
@@ -91,7 +111,9 @@ function drawProblem() {
 /* Opening and closing a session */
 
 function edit(session) {
-  current = session ?? { id: makeId(), date: day, kind: '', about: '', text: '', createdAt: Date.now(), updatedAt: 0 };
+  // Fresh fields every time, so late dictation or an undo can never carry words from one page to another.
+  for (const id of ['about', 'text']) $(id).replaceWith($(id).cloneNode());
+  current = session ?? { id: makeId(), date: day, kind, about: '', text: '', createdAt: Date.now(), updatedAt: 0 };
   $('about').value = current.about;
   $('text').value = current.text;
   $('mirror').textContent = current.text + '\n';
@@ -100,12 +122,14 @@ function edit(session) {
   $('editor').hidden = false;
   $('closed').hidden = true;
   drawEditorState();
+  drawKinds();
   drawSessions();
 }
 
 // Puts the open session safely away without changing what is on screen.
 function leave() {
   if (!current) return;
+  document.activeElement?.blur();
   readFields();
   const session = current;
   flush();
@@ -118,11 +142,11 @@ function leave() {
 }
 
 function close() {
-  document.activeElement?.blur();
   leave();
   $('editor').hidden = true;
   $('closed').hidden = false;
   drawHeader();
+  drawKinds();
   drawSessions();
   scrollTo(0, 0);
   $('day-title').focus({ preventScroll: true });
@@ -132,9 +156,27 @@ async function goTo(date) {
   leave();
   day = date;
   await load();
-  const written = sessions.some((s) => s.date === day && !blank(s));
-  if (day === today() && !written) edit();
+  // If this page is empty that day but another has notes, show the one with notes.
+  if (!written().length) setKind(Object.keys(QUESTIONS).find((k) => written(k).length) ?? kind);
+  if (day === today() && !written().length) edit();
   else close();
+}
+
+function setKind(name) {
+  kind = name;
+  try { localStorage.setItem(KIND, name); } catch {}
+}
+
+// Turn to another kind's page: its latest notes that day, or a blank page.
+function turnTo(name) {
+  if (name === kind) return;
+  leave();
+  setKind(name);
+  const notes = written();
+  if (notes.length) edit(notes.at(-1));
+  else if (day === today()) edit();
+  else close();
+  scrollTo(0, 0);
 }
 
 async function load() {
@@ -168,7 +210,7 @@ function changed() {
   lastEdit = Date.now();
   if (!sessions.includes(session)) sessions.push(session);
   rememberOpen(session.id);
-  if (first) drawHeader();
+  if (first) { drawHeader(); drawKinds(); }
   drawEditorState();
   drafted = saveDraft(session);
   $('status').textContent = 'Saving';
@@ -192,20 +234,15 @@ async function flush() {
 
 /* Events */
 
-for (const id of ['about', 'text'])
-  for (const type of ['input', 'change', 'blur', 'compositionend']) $(id).addEventListener(type, readFields);
+for (const type of ['input', 'change', 'focusout', 'compositionend']) $('editor').addEventListener(type, readFields);
 // Dictation does not always announce its last words, so also look once a second.
 setInterval(readFields, 1000);
 
-$('about').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('text').focus(); }
+$('editor').addEventListener('keydown', (e) => {
+  if (e.target.id === 'about' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('text').focus(); }
 });
 $('kinds').addEventListener('click', (e) => {
-  const kind = e.target.dataset.kind;
-  if (!kind) return;
-  readFields();
-  current.kind = current.kind === kind ? '' : kind;
-  changed();
+  if (e.target.dataset.kind) turnTo(e.target.dataset.kind);
 });
 $('done').addEventListener('click', close);
 $('new').addEventListener('click', () => { edit(); $('text').focus(); });
@@ -244,7 +281,10 @@ $('install').hidden = installed || !isPhone;
 
 await load();
 // Return to an unfinished session if the phone closed the app partway. Otherwise a fresh page.
-edit(sessions.find((s) => s.id === recallOpen() && s.date === day));
+try { if (QUESTIONS[localStorage.getItem(KIND)]) kind = localStorage.getItem(KIND); } catch {}
+const unfinished = sessions.find((s) => s.id === recallOpen() && s.date === day);
+if (unfinished) kind = kindOf(unfinished);
+edit(unfinished);
 $('main').hidden = false;
 
 navigator.storage?.persist?.().catch(() => {});

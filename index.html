@@ -20,15 +20,16 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header>
-  <div class="wrap">
-    <div class="bar">
-      <h1 id="day-title" tabindex="-1"></h1>
-      <button type="button" id="theme" class="plain"></button>
-    </div>
-    <div id="week" role="group" aria-label="This week"></div>
+<header id="top">
+  <div class="wrap bar">
+    <h1 id="day-title" tabindex="-1"></h1>
+    <button type="button" id="theme" aria-label="Dark mode">
+      <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>
+      <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3 7 7M17 17l1.7 1.7M18.7 5.3 17 7M7 17l-1.7 1.7"/></svg>
+    </button>
   </div>
 </header>
+<div id="strip"><div class="wrap"><div id="week" role="group" aria-label="This week"></div></div></div>
 
 <main class="wrap" id="main" hidden>
   <div id="install" class="notice" hidden>
@@ -40,17 +41,18 @@
     <button type="button" id="copy" class="plain">Copy my words</button>
   </div>
 
+  <div id="kinds" role="group" aria-label="Kind of session">
+    <button type="button" data-kind="Meditation">Meditation</button>
+    <button type="button" data-kind="Prayer">Prayer</button>
+    <button type="button" data-kind="Holy Spirit">Holy Spirit</button>
+    <button type="button" data-kind="Dream or vision">Dream or vision</button>
+  </div>
+
   <div id="sessions"></div>
 
   <section id="editor" aria-label="Session" hidden>
-    <div id="kinds" role="group" aria-label="Kind of session">
-      <button type="button" data-kind="Meditation">Meditation</button>
-      <button type="button" data-kind="Prayer">Prayer</button>
-      <button type="button" data-kind="Holy Spirit">Holy Spirit</button>
-      <button type="button" data-kind="Dream or vision">Dream or vision</button>
-    </div>
     <div class="about">
-      <label for="about">What is this about?</label>
+      <label for="about" id="about-label"></label>
       <input id="about" type="text" autocomplete="off" autocapitalize="sentences" enterkeyhint="next">
     </div>
     <div class="grow">
@@ -62,7 +64,7 @@
   </section>
 
   <section id="closed" hidden>
-    <p id="empty" hidden>Nothing written on this day.</p>
+    <p id="empty" hidden></p>
     <button type="button" id="new" class="primary">New session</button>
   </section>
 </main>
