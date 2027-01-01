@@ -8,7 +8,6 @@
   function apply() {
     const theme = current();
     document.documentElement.dataset.theme = theme;
-    document.querySelector('meta[name=theme-color]').content = theme === 'dark' ? '#3a2034' : '#4a2740';
     const button = document.getElementById('theme');
     if (button) button.setAttribute('aria-label', theme === 'dark' ? 'Switch to light' : 'Switch to dark');
   }

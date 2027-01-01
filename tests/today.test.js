@@ -201,6 +201,25 @@ test('pasted web text becomes plain words', async ({ page }) => {
   assert.equal(await page.locator('#text h1, #text img').count(), 0);
   assert.equal((await page.innerText('#text')).replace(/\n+/g, '|'), 'Loud|Quiet');
 });
+test('the top edge is solid plum and the date clears the clock area', async ({ page, shot }) => {
+  for (const theme of ['light', 'dark']) {
+    if (await page.getAttribute('html', 'data-theme') !== theme) await page.click('#theme');
+    const m = await page.evaluate(() => {
+      const edge = document.elementsFromPoint(innerWidth / 2, 4)[0], box = document.getElementById('edge-top').getBoundingClientRect();
+      const c = (e) => getComputedStyle(e).backgroundColor;
+      return { width: box.width - innerWidth, height: box.height, edge: c(document.getElementById('edge-top')), page: c(document.documentElement), date: document.getElementById('day-title').getBoundingClientRect().top, app: getComputedStyle(document.getElementById('app')).position, edgeId: edge.id };
+    });
+    assert.equal(m.width, 0); assert.equal(m.height, 59); assert.equal(m.app, 'absolute');
+    assert.equal(m.edge, 'rgb(74, 39, 64)'); assert.equal(m.page, 'rgb(74, 39, 64)');
+    assert(m.date >= 82, `date at ${m.date}`);
+    await shot(`notch-${theme}`);
+  }
+}, async (page) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59, bottom: 34 } });
+});
 test('a dream or vision is kept as its own kind', async ({ page }) => {
   await page.click('[data-kind="Dream or vision"]');
   await page.fill('#text', 'A wide field');

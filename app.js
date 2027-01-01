@@ -278,7 +278,7 @@ document.addEventListener('focusout', () => setTimeout(drawTools));
 // Pressing a button keeps your place in the words, and stops the screen shifting mid-tap.
 document.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
 $('tools').addEventListener('click', (e) => {
-  const tool = e.target.dataset.tool;
+  const tool = e.target.closest('button')?.dataset.tool;
   if (!tool) return;
   if (!writing()) $('text').focus();
   apply[tool]();
@@ -310,7 +310,7 @@ function fitKeyboard() {
   const up = !zoomed && root.clientHeight - screenView.height > 120;
   const was = root.classList.contains('keyboard');
   root.style.setProperty('--height', `${screenView.height}px`);
-  root.style.setProperty('--top', `${screenView.offsetTop}px`);
+  root.style.setProperty('--top', `${screenView.pageTop ?? screenView.offsetTop}px`);
   root.classList.toggle('keyboard', up);
   if (up && !was) requestAnimationFrame(followWords);
 }

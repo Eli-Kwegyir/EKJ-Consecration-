@@ -1,6 +1,6 @@
 // Keeps the app's own files on the device so it opens without internet.
 // Change VERSION whenever any file changes. It never sees or stores notes.
-const VERSION = '3';
+const VERSION = '4';
 const CACHE = `consecration-app-${VERSION}`;
 const FILES = ['./', 'app.css', 'theme.js', 'app.js', 'store.js', 'format.js', 'manifest.webmanifest', 'fonts/latin.woff2', 'fonts/latin-ext.woff2', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
