@@ -1,14 +1,9 @@
 import { between, remove, save, saveDraft } from './store.js';
+import { apply, fromPlain, keepSimple, read, state, toPlain, write } from './format.js';
 
 const $ = (id) => document.getElementById(id);
 const OPEN = 'consecration.open', KIND = 'consecration.kind';
-// Each kind is its own page, with its own question.
-const QUESTIONS = {
-  'Meditation': 'What is this meditation about?',
-  'Prayer': 'What is this prayer about?',
-  'Holy Spirit': 'What is this time with the Holy Spirit about?',
-  'Dream or vision': 'What was this dream or vision about?',
-};
+const KINDS = ['Meditation', 'Prayer', 'Holy Spirit', 'Dream or vision']; // each is its own page
 const IDLE = 30 * 60 * 1000;
 
 // Dates are always the phone's own calendar date, never UTC.
@@ -31,6 +26,7 @@ let lastEdit = 0;
 let saveTimer = 0;
 let loadFailed = false;
 let saveFailed = false;
+let seen = '';           // the writing area as last read
 let drafted = true;     // whether the quick draft was kept
 
 const blank = (s) => !s.text.trim() && !s.about.trim();
@@ -71,14 +67,14 @@ function drawSessions() {
     button.type = 'button';
     const title = document.createElement('span');
     title.className = 'title';
-    title.textContent = s.about.trim() || s.text.trim().split('\n')[0];
+    title.textContent = s.about.trim() || s.text.trim().split('\n')[0].replace(/^• /, '');
     const meta = document.createElement('span');
     meta.className = 'meta';
     const made = new Date(s.createdAt);
     const time = iso(made) === s.date ? show(made, { hour: 'numeric', minute: '2-digit', hour12: true }) : '';
     meta.textContent = time || 'Added later';
     button.append(title, meta);
-    button.addEventListener('click', () => { leave(); edit(s); scrollTo(0, 0); });
+    button.addEventListener('click', () => { leave(); edit(s); $('scroll').scrollTop = 0; });
     return button;
   }));
   $('empty').hidden = rows.length > 0;
@@ -97,7 +93,6 @@ function drawKinds() {
     button.setAttribute('aria-label', name + (has ? ', has notes' : ''));
     button.classList.toggle('has', has);
   }
-  $('about-label').textContent = QUESTIONS[kind];
 }
 
 function drawProblem() {
@@ -115,8 +110,10 @@ function edit(session) {
   for (const id of ['about', 'text']) $(id).replaceWith($(id).cloneNode());
   current = session ?? { id: makeId(), date: day, kind, about: '', text: '', createdAt: Date.now(), updatedAt: 0 };
   $('about').value = current.about;
-  $('text').value = current.text;
-  $('mirror').textContent = current.text + '\n';
+  write($('text'), current.lines ?? fromPlain(current.text));
+  keepSimple($('text'));
+  seen = $('text').innerHTML;
+  $('text').classList.toggle('blank', !seen);
   $('status').textContent = blank(current) ? 'Saves as you write' : 'Saved on this device';
   rememberOpen(blank(current) ? null : current.id);
   $('editor').hidden = false;
@@ -148,7 +145,7 @@ function close() {
   drawHeader();
   drawKinds();
   drawSessions();
-  scrollTo(0, 0);
+  $('scroll').scrollTop = 0;
   $('day-title').focus({ preventScroll: true });
 }
 
@@ -157,7 +154,7 @@ async function goTo(date) {
   day = date;
   await load();
   // If this page is empty that day but another has notes, show the one with notes.
-  if (!written().length) setKind(Object.keys(QUESTIONS).find((k) => written(k).length) ?? kind);
+  if (!written().length) setKind(KINDS.find((k) => written(k).length) ?? kind);
   if (day === today() && !written().length) edit();
   else close();
 }
@@ -176,7 +173,7 @@ function turnTo(name) {
   if (notes.length) edit(notes.at(-1));
   else if (day === today()) edit();
   else close();
-  scrollTo(0, 0);
+  $('scroll').scrollTop = 0;
 }
 
 async function load() {
@@ -193,11 +190,13 @@ async function load() {
 // Reads what is on screen. The writing area is never changed while you type or dictate.
 function readFields() {
   if (!current) return;
-  const about = $('about').value, text = $('text').value;
-  if (about === current.about && text === current.text) return;
+  const about = $('about').value, html = $('text').innerHTML;
+  if (about === current.about && html === seen) return;
+  seen = html;
   current.about = about;
-  current.text = text;
-  $('mirror').textContent = text + '\n';
+  current.lines = read($('text'));
+  current.text = toPlain(current.lines);
+  $('text').classList.toggle('blank', !current.text && !current.lines.some((l) => l.bullet) && current.lines.length < 2);
   changed();
 }
 
@@ -260,10 +259,62 @@ $('confirm-yes').addEventListener('click', async () => {
   close();
 });
 $('copy').addEventListener('click', async () => {
-  const words = [$('about').value, $('text').value].filter(Boolean).join('\n\n');
+  const words = [current.about, current.text].filter(Boolean).join('\n\n');
   try { await navigator.clipboard.writeText(words); $('copy').textContent = 'Copied'; }
-  catch { $('text').focus(); $('text').select(); }
+  catch { getSelection().selectAllChildren($('text')); }
 });
+
+/* Formatting and the keyboard */
+
+const writing = () => document.activeElement === $('text');
+function drawTools() {
+  const shown = writing() || $('tools').contains(document.activeElement);
+  $('tools').hidden = !shown;
+  if (shown) for (const button of $('tools').querySelectorAll('button')) button.setAttribute('aria-pressed', state[button.dataset.tool]());
+}
+document.addEventListener('selectionchange', drawTools);
+document.addEventListener('focusin', drawTools);
+document.addEventListener('focusout', () => setTimeout(drawTools));
+// Pressing a button keeps your place in the words, and stops the screen shifting mid-tap.
+document.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+$('tools').addEventListener('click', (e) => {
+  const tool = e.target.dataset.tool;
+  if (!tool) return;
+  if (!writing()) $('text').focus();
+  apply[tool]();
+  readFields();
+  drawTools();
+});
+
+// Keeps the line being written in view, for typing and for dictation.
+function followWords() {
+  const selection = getSelection();
+  if (!writing() || !selection.rangeCount || !selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  let spot = range.getClientRects()[0];
+  if (!spot) {
+    const at = range.startContainer.childNodes[range.startOffset] ?? range.startContainer;
+    const element = at.nodeType === Node.ELEMENT_NODE ? at : at.parentElement;
+    if (element === $('text')) return;
+    spot = element.getBoundingClientRect();
+  }
+  const view = $('scroll').getBoundingClientRect();
+  if (spot.bottom > view.bottom - 16) $('scroll').scrollTop += spot.bottom - view.bottom + 40;
+  else if (spot.top < view.top) $('scroll').scrollTop -= view.top - spot.top + 16;
+}
+$('editor').addEventListener('input', () => requestAnimationFrame(followWords));
+
+const screenView = window.visualViewport;
+function fitKeyboard() {
+  const root = document.documentElement, zoomed = Math.abs(screenView.scale - 1) > 0.01;
+  const up = !zoomed && root.clientHeight - screenView.height > 120;
+  const was = root.classList.contains('keyboard');
+  root.style.setProperty('--height', `${screenView.height}px`);
+  root.style.setProperty('--top', `${screenView.offsetTop}px`);
+  root.classList.toggle('keyboard', up);
+  if (up && !was) requestAnimationFrame(followWords);
+}
+if (screenView) for (const type of ['resize', 'scroll']) screenView.addEventListener(type, fitKeyboard);
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { readFields(); flush(); return; }
@@ -275,13 +326,15 @@ addEventListener('pagehide', () => { readFields(); flush(); });
 
 /* Start */
 
+try { document.execCommand('styleWithCSS', false, false); document.execCommand('defaultParagraphSeparator', false, 'div'); } catch {}
+
 const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 const isPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 $('install').hidden = installed || !isPhone;
 
 await load();
 // Return to an unfinished session if the phone closed the app partway. Otherwise a fresh page.
-try { if (QUESTIONS[localStorage.getItem(KIND)]) kind = localStorage.getItem(KIND); } catch {}
+try { if (KINDS.includes(localStorage.getItem(KIND))) kind = localStorage.getItem(KIND); } catch {}
 const unfinished = sessions.find((s) => s.id === recallOpen() && s.date === day);
 if (unfinished) kind = kindOf(unfinished);
 edit(unfinished);

@@ -21,16 +21,16 @@ test('words survive an immediate crash, and the session reopens', async ({ page 
   await page.locator('#text').pressSequentially('Every word');
   await page.reload(); // no pause: the autosave delay has not passed
   await page.waitForSelector('#text');
-  assert.equal(await page.inputValue('#text'), 'Every word');
+  assert.equal(await page.innerText('#text'), 'Every word');
   assert.equal(await page.inputValue('#about'), 'Trust');
   assert.equal(await page.getAttribute('[data-kind=Prayer]', 'aria-pressed'), 'true');
 });
 test('dictated text that fires no event is still saved', async ({ page }) => {
-  await page.evaluate(() => { document.getElementById('text').value = 'Spoken quietly'; });
+  await page.evaluate(() => { document.getElementById('text').textContent = 'Spoken quietly'; });
   await page.waitForTimeout(1800);
   await page.reload();
   await page.waitForSelector('#text');
-  assert.equal(await page.inputValue('#text'), 'Spoken quietly');
+  assert.equal(await page.innerText('#text'), 'Spoken quietly');
 });
 test('several sessions in one day, reopen, edit, delete', async ({ page, shot }) => {
   await page.click('[data-kind=Meditation]');
@@ -47,15 +47,15 @@ test('several sessions in one day, reopen, edit, delete', async ({ page, shot })
   await shot('day');
   await page.reload();
   await page.waitForSelector('#text');
-  assert.equal(await page.inputValue('#text'), ''); // finished sessions stay closed
+  assert.equal(await page.innerText('#text'), ''); // finished sessions stay closed
   assert.equal(await page.locator('#sessions button').count(), 2);
   await page.click('#sessions button:first-child');
-  assert.equal(await page.inputValue('#text'), 'Morning words');
+  assert.equal(await page.innerText('#text'), 'Morning words');
   await page.fill('#text', 'Morning words, edited');
   await page.click('#sessions button'); // straight to the other one, no Done
-  assert.match(await page.inputValue('#text'), /^Sat by/);
+  assert.match(await page.innerText('#text'), /^Sat by/);
   await page.click('#sessions button');
-  assert.equal(await page.inputValue('#text'), 'Morning words, edited');
+  assert.equal(await page.innerText('#text'), 'Morning words, edited');
   await page.click('#delete');
   await shot('delete');
   await page.click('#confirm-yes');
@@ -85,7 +85,7 @@ test('installed app: whole session fits on one screen', async ({ page, shot }) =
   await page.fill('#text', 'Sat by the window before the house woke up. It took a while to settle.');
   await page.waitForFunction(() => document.getElementById('status').textContent === 'Saved on this device');
   await shot('installed-writing');
-  const end = await page.evaluate(() => document.getElementById('done').getBoundingClientRect().bottom + scrollY - innerHeight);
+  const end = await page.evaluate(() => document.getElementById('done').getBoundingClientRect().bottom - innerHeight);
   assert(end <= 0, `Done is ${end}px below the screen`);
 }, async (page) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -93,12 +93,11 @@ test('installed app: whole session fits on one screen', async ({ page, shot }) =
 });
 test('each kind is its own page with its own notes', async ({ page, shot }) => {
   const turn = (k) => page.click(`[data-kind="${k}"]`);
-  const text = () => page.inputValue('#text');
+  const text = () => page.innerText('#text');
   await page.locator('#text').pressSequentially('Meditation words');
   await turn('Prayer'); // at once, before the autosave delay
   assert.equal(await text(), '');
   assert.equal(await page.inputValue('#about'), '');
-  assert.equal(await page.textContent('#about-label'), 'What is this prayer about?');
   await page.fill('#text', 'Prayer words');
   await shot('prayer-page');
   await turn('Dream or vision');
@@ -125,23 +124,83 @@ test('words arriving late do not land on the next page', async ({ page }) => {
   await page.evaluate(() => {
     const old = document.getElementById('text');
     document.querySelector('[data-kind=Prayer]').click();
-    old.value += ' late'; old.dispatchEvent(new Event('input', { bubbles: true }));
+    old.append(' late'); old.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await page.waitForTimeout(1300);
-  assert.equal(await page.inputValue('#text'), '');
+  assert.equal(await page.innerText('#text'), '');
 });
 test('a note from the first version with no kind is still there', async ({ page }) => {
   await page.evaluate(() => localStorage.setItem('consecration.draft.old', JSON.stringify({ id: 'old', date: '2027-01-01', kind: '', about: 'Early', text: 'Early words', createdAt: 1, updatedAt: 2 })));
   await page.reload();
   await page.click('#sessions button');
-  assert.equal(await page.inputValue('#text'), 'Early words');
+  assert.equal(await page.innerText('#text'), 'Early words');
 });
 test('the date stays in view while a long note scrolls', async ({ page, shot }) => {
   await page.fill('#text', 'A line of words that goes on. '.repeat(80));
-  await page.evaluate(() => scrollTo(0, 700));
+  await page.evaluate(() => document.getElementById('scroll').scrollTop = 700);
   await shot('scrolled');
   assert.equal(await page.evaluate(() => document.getElementById('top').getBoundingClientRect().top), 0);
 }, (page) => page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true })));
+const fakeKeyboard = (page) => page.addInitScript(() => {
+  Object.defineProperty(navigator, 'standalone', { value: true });
+  const view = Object.assign(new EventTarget(), { height: innerHeight, offsetTop: 0, scale: 1 });
+  Object.defineProperty(window, 'visualViewport', { value: view });
+  window.keyboard = (up) => { view.height = up ? 440 : innerHeight; view.dispatchEvent(new Event('resize')); };
+});
+test('bold, highlight and bullets are kept', async ({ page, shot }) => {
+  const tool = (t) => page.click(`[data-tool=${t}]`);
+  const type = (t) => page.keyboard.type(t);
+  await page.fill('#about', 'Psalm 46');
+  await page.click('#text');
+  await page.evaluate(() => keyboard(true));
+  await type('Be '); await tool('bold'); await type('still'); await tool('bold'); await type(' and ');
+  await tool('highlight'); await type('know'); await tool('highlight'); await type(' today');
+  await page.keyboard.press('Enter');
+  await tool('bullets'); await type('Rest'); await page.keyboard.press('Enter'); await type('Listen');
+  assert.equal(await page.getAttribute('[data-tool=bullets]', 'aria-pressed'), 'true');
+  await shot('formatting');
+  await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await type('After');
+  const look = () => page.evaluate(async () => JSON.stringify((await import('./format.js')).read(document.getElementById('text'))));
+  const want = JSON.stringify([{ runs: [{ t: 'Be ' }, { t: 'still', b: 1 }, { t: ' and ' }, { t: 'know', m: 1 }, { t: ' today' }] },
+    { bullet: true, runs: [{ t: 'Rest' }] }, { bullet: true, runs: [{ t: 'Listen' }] }, { runs: [{ t: 'After' }] }]);
+  assert.equal(await look(), want);
+  await page.reload();
+  await page.waitForSelector('#text');
+  assert.equal(await look(), want);
+  // Select a highlighted word and take the highlight off again
+  await page.dblclick('#text span'); await tool('highlight');
+  assert(!(await look()).includes('"m"'));
+  await page.click('#theme'); await page.dblclick('#text b'); await tool('highlight');
+  await page.evaluate(() => getSelection().collapseToEnd());
+  await shot('formatting-dark');
+}, fakeKeyboard);
+test('with the keyboard up, the bar sits above it and the words stay in view', async ({ page, shot }) => {
+  await page.click('#text');
+  await page.evaluate(() => keyboard(true));
+  for (let i = 0; i < 25; i++) { await page.keyboard.type('Line ' + i); await page.keyboard.press('Enter'); }
+  await page.keyboard.type('Last line');
+  await page.waitForTimeout(100);
+  const m = await page.evaluate(() => {
+    const box = (e) => e.getBoundingClientRect();
+    return { tools: box(document.getElementById('tools')), top: box(document.getElementById('top')).top, last: box(document.getElementById('text').lastElementChild).bottom, page: scrollY };
+  });
+  await shot('keyboard-long');
+  assert.equal(m.top, 0); assert.equal(m.page, 0);
+  assert(Math.abs(m.tools.bottom - 440) < 1 && m.last <= m.tools.top, JSON.stringify(m));
+  assert(await page.isHidden('#strip'));
+  await page.evaluate(() => { document.activeElement.blur(); keyboard(false); });
+  await page.waitForSelector('#tools', { state: 'hidden' });
+  assert(await page.isVisible('#strip'));
+}, fakeKeyboard);
+test('pasted web text becomes plain words', async ({ page }) => {
+  await page.click('#text');
+  await page.evaluate(() => {
+    const data = new DataTransfer(); data.setData('text/html', '<h1><img src=x>Loud</h1>'); data.setData('text/plain', 'Loud\nQuiet');
+    document.getElementById('text').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  assert.equal(await page.locator('#text h1, #text img').count(), 0);
+  assert.equal((await page.innerText('#text')).replace(/\n+/g, '|'), 'Loud|Quiet');
+});
 test('a dream or vision is kept as its own kind', async ({ page }) => {
   await page.click('[data-kind="Dream or vision"]');
   await page.fill('#text', 'A wide field');
@@ -164,13 +223,13 @@ test('a new day opens a new page', async ({ page }) => {
   await page.clock.setFixedTime(new Date(2027, 0, 2, 6, 0));
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await page.waitForFunction(() => document.getElementById('day-title').textContent === 'Saturday, 2 January');
-  assert.equal(await page.inputValue('#text'), '');
+  assert.equal(await page.innerText('#text'), '');
 });
 test('warns when nothing can be saved', async ({ page, shot }) => {
   await page.fill('#text', 'Precious words');
   await page.waitForSelector('#copy:visible');
   assert.equal(await page.textContent('#status'), 'Not saved');
-  assert.equal(await page.inputValue('#text'), 'Precious words');
+  assert.equal(await page.innerText('#text'), 'Precious words');
   await shot('not-saved');
 }, (page) => page.addInitScript(() => {
   indexedDB.open = () => { throw new Error('blocked'); };
@@ -182,12 +241,12 @@ test('works with no internet', async ({ page, context }) => {
   await context.setOffline(true);
   await page.reload();
   await page.waitForSelector('#text');
-  assert.equal(await page.inputValue('#text'), 'Offline words');
+  assert.equal(await page.innerText('#text'), 'Offline words');
 });
 test('a long note grows the page and nothing runs off a small phone', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await page.fill('#text', 'A line of words that goes on. '.repeat(300) + 'x'.repeat(200));
-  const m = await page.evaluate(() => { const t = document.getElementById('text'); return [t.scrollHeight - t.clientHeight, document.documentElement.scrollWidth - innerWidth]; });
+  const m = await page.evaluate(() => { const t = document.getElementById('text'); return [t.scrollHeight - t.clientHeight, document.getElementById('scroll').scrollWidth - innerWidth]; });
   assert(m[0] <= 1 && m[1] <= 0, `overflow ${m}`);
 });
 
