@@ -253,6 +253,7 @@ test('all days: month calendar, list, opening a note and coming back', async ({ 
   await page.fill('#text', 'Today');
   await page.click('#all');
   await page.waitForSelector('#past:not([hidden])');
+  await page.waitForSelector('#past:not([hidden])');
   assert.equal(await page.textContent('#day-title'), 'January 2027');
   assert.equal(await page.locator('#notes button').count(), 1);
   assert(await page.isDisabled('#after'));
@@ -272,21 +273,25 @@ test('all days: month calendar, list, opening a note and coming back', async ({ 
   assert.equal(await page.getAttribute('[data-kind="Dream or vision"]', 'aria-pressed'), 'true');
   await page.click('#text'); await page.keyboard.press('Control+End'); await page.keyboard.type(' Edited');
   await page.click('#all');
+  await page.waitForSelector('#past:not([hidden])');
   await page.click('#month button:has-text("30")');
   await page.waitForSelector('#sessions button');
   assert.equal(await page.textContent('#sessions .title'), 'Psalm 46');
   await page.click('#all');
+  await page.waitForSelector('#past:not([hidden])');
   await page.click('#before');
   await page.waitForSelector('#notes button');
   await page.click('#write');
   await page.waitForFunction(() => document.getElementById('day-title').textContent === 'Friday, 1 January');
   await page.click('#all');
+  await page.waitForSelector('#past:not([hidden])');
   await page.fill('#search', 'edited');
   assert.equal(await page.locator('#notes button').count(), 1);
 }, standalone);
 test('search finds words, kinds, dates, accents and apostrophes', async ({ page, shot }) => {
   await seed(page, SAMPLE);
   await page.click('#all');
+  await page.waitForSelector('#past:not([hidden])');
   const find = async (words) => { await page.fill('#search', words); return page.locator('#notes .title').allTextContents(); };
   assert.deepEqual(await find('still'), ['Psalm 46']);
   assert.deepEqual(await find("god's"), ['Psalm 46']);
@@ -310,6 +315,7 @@ test('search finds words, kinds, dates, accents and apostrophes', async ({ page,
 }, standalone);
 test('all days when nothing is written', async ({ page, shot }) => {
   await page.click('#all');
+  await page.waitForSelector('#past:not([hidden])');
   await page.waitForSelector('#past:not([hidden])');
   assert.match(await page.textContent('#notes-info'), /^Nothing written yet/);
   await shot('past-empty');
@@ -336,6 +342,98 @@ test('a year of daily notes stays quick', async ({ page }) => {
   console.log('     opening and searching 1000 notes, ms:', took.map(Math.round).join(', '));
   assert.equal(await page.textContent('#notes-info'), '1000 notes. Showing the newest 100.');
   assert(took[0] < 2000 && took[1] < 300);
+});
+const RICH = { id: 'rich-1', date: '2026-12-24', kind: 'Dream or vision', about: 'Tags & <b>signs</b>', createdAt: 5, updatedAt: 6,
+  text: '</script><img src=x onerror=alert(1)>\n• One', lines: [{ runs: [{ t: '</script><img src=x onerror=alert(1)>', b: 1, m: 1 }] }, { bullet: true, runs: [{ t: 'One', i: 1, u: 1 }] }] };
+const seedRich = async (page) => {
+  await page.evaluate((note) => localStorage.setItem('consecration.draft.' + note.id, JSON.stringify(note)), RICH);
+  await seed(page, SAMPLE);
+};
+const everything = (page) => page.evaluate(async () => (await (await import('./store.js')).between('0000', '9999')).sessions.sort((a, b) => a.id < b.id ? -1 : 1));
+const info = (page) => page.textContent('#backup-info');
+test('backup: save, lose everything, restore it all', async ({ page, context, shot }) => {
+  await seedRich(page);
+  await page.click('#all');
+  await page.waitForSelector('#past:not([hidden])');
+  assert.match(await info(page), /^No backup yet/);
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#save-backup')]);
+  assert.equal(download.suggestedFilename(), 'consecration-backup-2027-01-01.html');
+  const file = await download.path(), before = await everything(page);
+  assert.equal(before.length, 7);
+  assert.match(await info(page), /^Last backup 1 January 2027\. Everything is in it/);
+  await shot('backup');
+  // The file reads as a document, with nothing in it able to run
+  const reader = await context.newPage();
+  await reader.setContent(require('fs').readFileSync(file, 'utf8'));
+  assert.equal(await reader.locator('article').count(), 7);
+  assert.equal(await reader.locator('img').count(), 0);
+  assert.equal(await reader.locator('mark b, b mark').count() > 0 || await reader.locator('mark').count() === 1, true);
+  if (shots) await reader.screenshot({ path: `${shots}/backup-file.png` });
+  await reader.close();
+  // A new phone
+  await page.evaluate(() => new Promise((done) => { localStorage.clear(); const r = indexedDB.deleteDatabase('consecration-notes'); r.onsuccess = done; }));
+  await page.reload();
+  await page.waitForSelector('#text');
+  assert.equal((await everything(page)).length, 0);
+  await page.click('#all');
+  await page.waitForSelector('#past:not([hidden])');
+  assert(await page.isDisabled('#save-backup'));
+  await page.setInputFiles('#restore-file', { name: 'b.html', mimeType: 'text/html', buffer: require('fs').readFileSync(file) });
+  await page.waitForFunction(() => /restored/.test(document.getElementById('backup-result').textContent));
+  assert.equal(await page.textContent('#backup-result'), '7 notes restored.');
+  assert.deepEqual(await everything(page), before);
+  await shot('restored');
+  await page.click('#before'); await page.click('#notes button:has-text("signs")');
+  await page.waitForSelector('#main:not([hidden])');
+  assert.equal(await page.inputValue('#about'), 'Tags & <b>signs</b>');
+  assert.equal(await page.locator('#text ul li i u').count(), 1);
+}, standalone);
+test('restoring never replaces newer words, and refuses other files', async ({ page }) => {
+  await seed(page, SAMPLE);
+  await page.click('#all');
+  await page.waitForSelector('#past:not([hidden])');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#save-backup')]);
+  const html = require('fs').readFileSync(await download.path(), 'utf8');
+  const give = async (text) => {
+    await page.evaluate(() => { document.getElementById('backup-result').textContent = ''; });
+    await page.setInputFiles('#restore-file', { name: 'b.html', mimeType: 'text/html', buffer: Buffer.from(text) });
+    await page.waitForFunction(() => { const t = document.getElementById('backup-result').textContent; return t && t !== 'Restoring'; });
+    return page.textContent('#backup-result');
+  };
+  await page.click('#before'); await page.click('#notes button:has-text("Psalm 46")');
+  await page.waitForSelector('#main:not([hidden])');
+  await page.clock.setFixedTime(new Date(2027, 0, 1, 6, 41));
+  await page.fill('#text', 'Newer words');
+  await page.click('#done');
+  await page.click('#all');
+  await page.waitForSelector('#past:not([hidden])');
+  assert.match(await info(page), /1 note changed since/);
+  assert.equal(await give(html), 'Nothing to restore. 6 notes already here.');
+  assert((await everything(page)).some((s) => s.text === 'Newer words'));
+  const same = JSON.stringify(await everything(page));
+  for (const bad of ['', 'hello', '<script type="application/json" id="consecration-notes">{"app":"consecration"}</script>'])
+    assert.match(await give(bad), /not a Consecration backup/);
+  assert.match(await give('<script type="application/json" id="consecration-notes">{"app":"consecration","version":2,"notes":[]}</script>'), /newer version/);
+  assert.match(await give('<script type="application/json" id="consecration-notes">{"app":"consecration","version":1,"notes":[{"id":"../x"},{"id":"ok","date":"2026-13-40","text":"","about":"","kind":"","createdAt":1,"updatedAt":1}]}</script>'), /2 notes could not be read/);
+  assert.equal(JSON.stringify(await everything(page)), same);
+}, standalone);
+test('on the phone, the backup goes to the share sheet', async ({ page }) => {
+  await seed(page, SAMPLE);
+  await page.click('#all');
+  await page.waitForSelector('#past:not([hidden])');
+  await page.click('#save-backup');
+  assert.match(await info(page), /^No backup yet/); // cancelled, so not counted
+  await page.evaluate(() => { window.cancel = false; });
+  await page.click('#save-backup');
+  await page.waitForFunction(() => document.getElementById('backup-result').textContent === 'Backup made.');
+  assert.deepEqual(await page.evaluate(() => window.sharedFile), ['consecration-backup-2027-01-01.html', 'text/html']);
+}, async (page) => {
+  await standalone(page);
+  await page.addInitScript(() => {
+    window.cancel = true;
+    navigator.canShare = () => true;
+    navigator.share = async ({ files }) => { if (window.cancel) throw new DOMException('', 'AbortError'); window.sharedFile = [files[0].name, files[0].type]; };
+  });
 });
 test('pasted web text becomes plain words', async ({ page }) => {
   await page.click('#text');

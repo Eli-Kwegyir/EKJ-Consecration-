@@ -1,9 +1,10 @@
 // All days: a month calendar, the notes of that month, and search across everything.
 import { between } from './store.js';
+import { lastBackup, restoreBackup, saveBackup } from './export.js';
 
 const $ = (id) => document.getElementById(id);
 const MOST = 100; // search results shown at once
-let notes = [], month = '', query = '', open = () => {}, help = null;
+let notes = [], month = '', query = '', open = () => {}, help = null, complete = false;
 
 // Makes accents, capitals and curly quotes irrelevant, keeping every letter in its place.
 const fold = (text) => Array.from(text.normalize('NFC').split(''), (c) => {
@@ -22,8 +23,24 @@ export function setUp(helpers) {
   $('after').addEventListener('click', () => step(1));
   $('search').addEventListener('input', () => { query = $('search').value.trim(); drawPast(); $('scroll').scrollTop = 0; });
   $('search').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('search').blur(); });
+  $('save-backup').addEventListener('click', async () => {
+    tell('');
+    if (await saveBackup(notes, help)) { drawBackup(); tell('Backup made.'); }
+  });
+  $('restore').addEventListener('click', () => $('restore-file').click());
+  $('restore-file').addEventListener('change', async () => {
+    const file = $('restore-file').files[0];
+    $('restore-file').value = '';
+    if (!file) return;
+    tell('Restoring');
+    const { message, changed } = await restoreBackup(file);
+    if (changed) { await loadPast(month); drawPast(); }
+    tell(message);
+  });
   $('clear').addEventListener('click', () => { clearSearch(); drawPast(); });
 }
+
+const tell = (message) => { $('backup-result').textContent = message; };
 
 export function clearSearch() { $('search').value = query = ''; }
 
@@ -37,6 +54,8 @@ export async function loadPast(day) {
     s.words = fold([s.about, s.text, help.kindOf(s), s.long].join('\n'));
   }
   month = day.slice(0, 7);
+  complete = !failed;
+  tell('');
   return !failed;
 }
 
@@ -55,7 +74,19 @@ export function drawPast() {
   $('before').hidden = $('after').hidden = $('month').hidden = searching;
   $('after').disabled = month >= now.slice(0, 7);
   $('clear').hidden = !searching;
+  $('backup').hidden = searching;
+  drawBackup();
   if (searching) drawResults(); else { drawMonth(now); drawList(); }
+}
+
+function drawBackup() {
+  const at = lastBackup(), since = notes.filter((s) => s.updatedAt > at).length;
+  const when = at && help.show(new Date(at), { day: 'numeric', month: 'long', year: 'numeric' });
+  // Never make a backup that looks whole but is not.
+  $('save-backup').disabled = !complete || !notes.length;
+  $('backup-info').textContent = (!at ? 'No backup yet.'
+    : `Last backup ${when}. ${since ? `${since === 1 ? '1 note' : `${since} notes`} changed since.` : 'Everything is in it.'}`)
+    + ' The file can be read by anyone who has it, so keep it somewhere private.';
 }
 
 function drawMonth(now) {

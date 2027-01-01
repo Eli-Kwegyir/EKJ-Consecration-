@@ -65,6 +65,9 @@ export async function save(session) {
   } catch {}
 }
 
+// All of them, or none of them.
+export const saveMany = (sessions) => run('readwrite', (store) => sessions.map((s) => store.put(s)).at(-1));
+
 export async function remove(id) {
   await run('readwrite', (store) => store.delete(id));
   try { localStorage.removeItem(DRAFT + id); } catch {}
