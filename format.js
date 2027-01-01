@@ -1,8 +1,11 @@
 // The writing area: plain lines with bold, italic, underline, highlight and bullets.
 // A note is stored as simple data, never as web page code:
 //   [{ bullet: true, runs: [{ t: 'words', b: 1, m: 1 }] }]
-//   b = bold, i = italic, u = underlined, m = highlighted
-const MARK = 'rgb(242, 220, 140)'; // app.css matches this colour to keep the words readable
+//   b = bold, i = italic, u = underlined, m = highlight colour, 1 to 5
+// Yellow, green, blue, pink, orange. app.css matches these to keep the words readable.
+const MARKS = ['', 'rgb(242, 220, 140)', 'rgb(191, 224, 180)', 'rgb(181, 214, 239)', 'rgb(243, 192, 207)', 'rgb(245, 201, 154)'];
+const tight = (colour) => String(colour).replace(/\s/g, '');
+const markOf = (colour) => Math.max(0, MARKS.findIndex((m) => m && tight(m) === tight(colour)));
 const BLOCKS = new Set(['DIV', 'P', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'H1', 'H2', 'H3']);
 const LOOKS = ['b', 'i', 'u', 'm'];
 const TAGS = { B: 'b', STRONG: 'b', I: 'i', EM: 'i', U: 'u' };
@@ -16,9 +19,9 @@ export function read(root) {
     if (!t) return;
     start(style);
     const last = line.runs.at(-1);
-    if (last && LOOKS.every((k) => !!last[k] === !!style[k])) { last.t += t; return; }
+    if (last && LOOKS.every((k) => (last[k] ?? 0) === (style[k] ?? 0))) { last.t += t; return; }
     const run = { t };
-    for (const k of LOOKS) if (style[k]) run[k] = 1;
+    for (const k of LOOKS) if (style[k]) run[k] = style[k];
     line.runs.push(run);
   };
   (function visit(parent, outer) {
@@ -33,13 +36,13 @@ export function read(root) {
       if (node.nodeType !== Node.ELEMENT_NODE) continue;
       if (node.tagName === 'BR') { start(outer); line = null; continue; }
       const style = { ...outer };
-      if (TAGS[node.tagName]) style[TAGS[node.tagName]] = true;
+      if (TAGS[node.tagName]) style[TAGS[node.tagName]] = 1;
       const { fontWeight, fontStyle, backgroundColor } = node.style;
       const decoration = node.style.textDecorationLine || node.style.textDecoration;
-      if (fontWeight) style.b = fontWeight === 'bold' || Number(fontWeight) >= 600;
-      if (fontStyle) style.i = fontStyle !== 'normal';
-      if (decoration?.includes('underline')) style.u = true;
-      if (backgroundColor) style.m = !isClear(backgroundColor);
+      if (fontWeight) style.b = Number(fontWeight === 'bold' || Number(fontWeight) >= 600);
+      if (fontStyle) style.i = Number(fontStyle !== 'normal');
+      if (decoration?.includes('underline')) style.u = 1;
+      if (backgroundColor) style.m = isClear(backgroundColor) ? 0 : markOf(backgroundColor) || 1;
       if (node.tagName === 'LI') style.li = true;
       const block = BLOCKS.has(node.tagName);
       if (block) line = null;
@@ -57,7 +60,7 @@ export function write(root, lines) {
     const row = document.createElement(bullet ? 'li' : 'div');
     for (const { t, b, i, u, m } of runs) {
       let node = document.createTextNode(t);
-      if (m) { const span = document.createElement('span'); span.style.backgroundColor = MARK; span.append(node); node = span; }
+      if (m) { const span = document.createElement('span'); span.style.backgroundColor = MARKS[m] ?? MARKS[1]; span.append(node); node = span; }
       for (const [on, tag] of [[u, 'u'], [i, 'i'], [b, 'b']])
         if (on) { const wrap = document.createElement(tag); wrap.append(node); node = wrap; }
       row.append(node);
@@ -102,17 +105,17 @@ export const state = {
   bold: () => document.queryCommandState('bold'),
   italic: () => document.queryCommandState('italic'),
   underline: () => document.queryCommandState('underline'),
-  highlight: () => String(document.queryCommandValue('backColor')).replace(/\s/g, '').includes('242,220,140'),
+  highlight: () => markOf(document.queryCommandValue('backColor')), // which colour, or 0
   bullets: () => document.queryCommandState('insertUnorderedList'),
 };
 export const apply = {
   bold: () => document.execCommand('bold'),
   italic: () => document.execCommand('italic'),
   underline: () => document.execCommand('underline'),
-  highlight: () => {
-    const on = state.highlight(), selection = getSelection();
-    if (on && selection.isCollapsed && marked(selection.anchorNode)) stepOut();
-    else document.execCommand('hiliteColor', false, on ? 'transparent' : MARK);
+  highlight: (mark) => {
+    const selection = getSelection();
+    if (!mark && selection.isCollapsed && marked(selection.anchorNode)) stepOut();
+    else document.execCommand('hiliteColor', false, MARKS[mark] || 'transparent');
   },
   bullets: () => document.execCommand('insertUnorderedList'),
 };

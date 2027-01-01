@@ -4,7 +4,7 @@ import { between, saveMany } from './store.js';
 import { fromPlain } from './format.js';
 
 const LAST = 'consecration.backup', INSIDE = 'consecration-notes', VERSION = 1;
-const LOOKS = { b: 'b', i: 'i', u: 'u', m: 'mark' };
+const LOOKS = ['b', 'i', 'u'], MARKS = 5;
 const escape = (text) => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 export function lastBackup() {
@@ -17,8 +17,10 @@ function body(lines) {
   let html = '', list = false;
   for (const { bullet, runs } of lines) {
     if (!!bullet !== list) { html += bullet ? '<ul>' : '</ul>'; list = !!bullet; }
-    const words = runs.map((run) => Object.keys(LOOKS).reduce(
-      (text, k) => run[k] ? `<${LOOKS[k]}>${text}</${LOOKS[k]}>` : text, escape(run.t))).join('');
+    const words = runs.map((run) => {
+      const text = LOOKS.reduce((text, k) => run[k] ? `<${k}>${text}</${k}>` : text, escape(run.t));
+      return run.m ? `<mark class="m${Number(run.m)}">${text}</mark>` : text;
+    }).join('');
     html += bullet ? `<li>${words}</li>` : `<p>${words || '<br>'}</p>`;
   }
   return html + (list ? '</ul>' : '');
@@ -44,7 +46,7 @@ function build(notes, help) {
 <style>
 body{max-width:640px;margin:0 auto;padding:32px 24px;background:#fff;color:#211a1f;font:18px/1.55 Georgia,serif;overflow-wrap:anywhere}
 h1{font-size:28px}h2{margin:40px 0 0;padding-top:16px;border-top:1px solid #cfc5cb;font-size:20px;color:#4a2740}h3{margin:20px 0 0;font-size:18px}
-p{margin:0;white-space:pre-wrap}ul{margin:0;padding-left:24px}.kind{margin-bottom:8px;font-size:15px;color:#665c64}mark{background:#f2dc8c;color:inherit}
+p{margin:0;white-space:pre-wrap}ul{margin:0;padding-left:24px}.kind{margin-bottom:8px;font-size:15px;color:#665c64}mark{background:#f2dc8c;color:inherit}.m2{background:#bfe0b4}.m3{background:#b5d6ef}.m4{background:#f3c0cf}.m5{background:#f5c99a}
 </style>
 </head>
 <body>
@@ -95,7 +97,8 @@ function check(s) {
       for (const run of line.runs) {
         if (typeof run?.t !== 'string') return null;
         const clean = { t: run.t };
-        for (const k of Object.keys(LOOKS)) if (run[k]) clean[k] = 1;
+        for (const k of LOOKS) if (run[k]) clean[k] = 1;
+        if (run.m) clean.m = Number.isInteger(run.m) && run.m >= 1 && run.m <= MARKS ? run.m : 1;
         runs.push(clean);
       }
       note.lines.push(line.bullet ? { bullet: true, runs } : { runs });

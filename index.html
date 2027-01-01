@@ -81,6 +81,12 @@
   </div>
   <p id="notes-info" role="status"></p>
   <div id="notes"></div>
+  <div id="look">
+    <h2>Colour</h2>
+    <div id="colours" role="group" aria-label="App colour">
+      <label><span class="swatch" aria-hidden="true"></span>Any<input type="color" id="any" aria-label="Any colour"></label>
+    </div>
+  </div>
   <div id="backup">
     <h2>Backup</h2>
     <p id="backup-info"></p>
@@ -99,12 +105,20 @@
 </div>
 
 <div id="tools" role="toolbar" aria-label="Formatting" hidden>
-  <div class="wrap">
+  <div class="wrap" id="styles">
     <button type="button" data-tool="bold" aria-label="Bold"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z"/></svg></button>
     <button type="button" data-tool="italic" aria-label="Italic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5h7M7 19h7M14 5l-4 14"/></svg></button>
     <button type="button" data-tool="underline" aria-label="Underline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5V11a5 5 0 0 0 10 0V4.5M6 20h12"/></svg></button>
     <button type="button" data-tool="highlight" aria-label="Highlight"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11.5 16.5 4 20 7.5 12.5 15H9zM9 15l-2.5 2.5M4 20.5h16"/></svg></button>
     <button type="button" data-tool="bullets" aria-label="Bullets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6H20M9.5 12H20M9.5 18H20M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg></button>
+  </div>
+  <div class="wrap" id="marks" role="group" aria-label="Highlight colour" hidden>
+    <button type="button" data-mark="1" aria-label="Yellow"><span></span></button>
+    <button type="button" data-mark="2" aria-label="Green"><span></span></button>
+    <button type="button" data-mark="3" aria-label="Blue"><span></span></button>
+    <button type="button" data-mark="4" aria-label="Pink"><span></span></button>
+    <button type="button" data-mark="5" aria-label="Orange"><span></span></button>
+    <button type="button" data-mark="0" class="plain">None</button>
   </div>
 </div>
 </div>

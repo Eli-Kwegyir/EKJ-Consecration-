@@ -6,6 +6,12 @@ const PORT = 8123, URL_ = `http://localhost:${PORT}/`;
 const shots = process.env.SHOTS;
 const phone = { ...devices['iPhone 14'], defaultBrowserType: undefined };
 const tests = [];
+// Presses a button on the formatting bar. Highlight opens its colours: yellow, or None when it is on.
+async function press(page, t, mark) {
+  const on = await page.getAttribute(`[data-tool=${t}]`, 'aria-pressed') === 'true';
+  await page.click(`[data-tool=${t}]`);
+  if (t === 'highlight') await page.click(`[data-mark="${mark ?? (on ? 0 : 1)}"]`);
+}
 const test = (name, run, setup) => tests.push({ name, run, setup });
 
 test('opens on today with a blank page, and says to install', async ({ page, shot }) => {
@@ -149,7 +155,7 @@ const fakeKeyboard = (page) => page.addInitScript(() => {
   window.keyboard = (up) => { view.height = up ? 440 : innerHeight; view.dispatchEvent(new Event('resize')); };
 });
 test('bold, highlight and bullets are kept', async ({ page, shot }) => {
-  const tool = (t) => page.click(`[data-tool=${t}]`);
+  const tool = (t) => press(page, t);
   const type = (t) => page.keyboard.type(t);
   await page.fill('#about', 'Psalm 46');
   await page.click('#text');
@@ -214,7 +220,7 @@ test('the app cannot get stuck pushed up after the keyboard closes', async ({ pa
   assert.equal(await page.evaluate(() => scrollY), 0);
 }, fakeKeyboard);
 test('italic and underline are kept, alone and together', async ({ page, shot }) => {
-  const tool = (t) => page.click(`[data-tool=${t}]`), type = (t) => page.keyboard.type(t);
+  const tool = (t) => press(page, t), type = (t) => page.keyboard.type(t);
   await page.fill('#about', 'Psalm 46');
   await page.click('#text');
   await page.evaluate(() => keyboard(true));
@@ -434,6 +440,83 @@ test('on the phone, the backup goes to the share sheet', async ({ page }) => {
     navigator.share = async ({ files }) => { if (window.cancel) throw new DOMException('', 'AbortError'); window.sharedFile = [files[0].name, files[0].type]; };
   });
 });
+test('five highlight colours, changed and removed', async ({ page, shot }) => {
+  await page.fill('#about', 'Psalm 46');
+  await page.click('#text');
+  await page.evaluate(() => keyboard(true));
+  for (const m of [1, 2, 3, 4, 5]) {
+    await press(page, 'highlight', m); await page.keyboard.type('word' + m);
+    await press(page, 'highlight', 0); await page.keyboard.type(' ');
+  }
+  const look = () => page.evaluate(async () => (await import('./format.js')).read(document.getElementById('text'))[0].runs.filter((r) => r.t.trim()).map((r) => [r.t, r.m ?? 0]));
+  const want = [['word1', 1], ['word2', 2], ['word3', 3], ['word4', 4], ['word5', 5]];
+  assert.deepEqual(await look(), want);
+  await page.click('[data-tool=highlight]');
+  await shot('marks');
+  await page.keyboard.type('x'); // writing on puts the bar back
+  assert(await page.isVisible('#styles') && await page.isHidden('#marks'));
+  await page.keyboard.press('Backspace');
+  await page.reload();
+  await page.waitForSelector('#text');
+  assert.deepEqual(await look(), want);
+  // Words stay dark on every colour at night
+  await page.click('#theme');
+  const inks = await page.evaluate(() => [...document.querySelectorAll('#text span')].map((e) => getComputedStyle(e).color));
+  assert.deepEqual([...new Set(inks)], ['rgb(33, 26, 31)']); assert.equal(inks.length, 5);
+  await page.evaluate(() => keyboard(true));
+  await page.dblclick('#text span:nth-of-type(2)'); await press(page, 'highlight', 4);
+  await page.dblclick('#text span:nth-of-type(3)'); await press(page, 'highlight', 0);
+  assert.deepEqual((await look()).map((r) => r[1]), [1, 4, 0, 4, 5]);
+  await shot('marks-dark');
+  await page.click('#all');
+  await page.waitForSelector('#past:not([hidden])');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#save-backup')]);
+  const html = require('fs').readFileSync(await download.path(), 'utf8');
+  for (const m of [1, 4, 5]) assert(html.includes(`<mark class="m${m}">`));
+  await page.evaluate(() => new Promise((done) => { const r = indexedDB.deleteDatabase('consecration-notes'); r.onsuccess = done; }));
+  await page.reload();
+  await page.click('#all');
+  await page.waitForSelector('#past:not([hidden])');
+  await page.setInputFiles('#restore-file', { name: 'b.html', mimeType: 'text/html', buffer: Buffer.from(html) });
+  await page.waitForSelector('#notes button');
+  await page.click('#notes button');
+  await page.waitForSelector('#main:not([hidden])');
+  assert.deepEqual((await look()).map((r) => r[1]), [1, 4, 0, 4, 5]);
+}, fakeKeyboard);
+test('app colours: choose, remember, and keep any colour readable', async ({ page, shot }) => {
+  await seed(page, SAMPLE);
+  const band = () => page.evaluate(() => getComputedStyle(document.getElementById('top')).backgroundColor);
+  assert.equal(await band(), 'rgb(74, 39, 64)');
+  await page.click('#all');
+  await page.waitForSelector('#past:not([hidden])');
+  await shot('colours');
+  await page.click('[data-colour=Green]');
+  assert.equal(await band(), 'rgb(36, 72, 58)');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('edge-top')).backgroundColor), 'rgb(36, 72, 58)');
+  assert.equal(await page.getAttribute('[data-colour=Green]', 'aria-pressed'), 'true');
+  await shot('colours-green');
+  await page.reload();
+  await page.waitForSelector('#text');
+  assert.equal(await band(), 'rgb(36, 72, 58)');
+  await page.click('#all');
+  await page.waitForSelector('#past:not([hidden])');
+  const ratio = () => page.evaluate(() => {
+    const v = getComputedStyle(document.getElementById('top')).backgroundColor.match(/\d+/g).map((n) => n / 255).map((n) => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4);
+    return 1.05 / (0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2] + 0.05);
+  });
+  for (const hex of ['#ffffff', '#ffe600', '#00ff88', '#ff9ec4', '#000000']) {
+    await page.fill('#any', hex);
+    assert(await ratio() >= 7, `${hex} ${await ratio()}`);
+  }
+  await page.fill('#any', '#ff9ec4');
+  assert(await page.locator('#colours .chosen').count());
+  await page.click('#theme');
+  await shot('colours-any-dark');
+  const chosen = await band();
+  await page.reload();
+  await page.waitForSelector('#text');
+  assert.equal(await band(), chosen);
+}, standalone);
 test('pasted web text becomes plain words', async ({ page }) => {
   await page.click('#text');
   await page.evaluate(() => {

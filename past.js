@@ -74,7 +74,7 @@ export function drawPast() {
   $('before').hidden = $('after').hidden = $('month').hidden = searching;
   $('after').disabled = month >= now.slice(0, 7);
   $('clear').hidden = !searching;
-  $('backup').hidden = searching;
+  $('look').hidden = $('backup').hidden = searching;
   drawBackup();
   if (searching) drawResults(); else { drawMonth(now); drawList(); }
 }

@@ -302,18 +302,24 @@ const writing = () => document.activeElement === $('text');
 function drawTools() {
   const shown = writing() || $('tools').contains(document.activeElement);
   $('tools').hidden = !shown;
-  if (shown) for (const button of $('tools').querySelectorAll('button')) button.setAttribute('aria-pressed', state[button.dataset.tool]());
+  if (!shown) { showMarks(false); return; }
+  for (const button of $('styles').children) button.setAttribute('aria-pressed', !!state[button.dataset.tool]());
+  const mark = state.highlight();
+  for (const button of $('marks').children) button.setAttribute('aria-pressed', Number(button.dataset.mark) === mark);
 }
+// The highlighter turns the bar into its colours.
+function showMarks(on) { $('marks').hidden = !on; $('styles').hidden = on; }
 document.addEventListener('selectionchange', drawTools);
 document.addEventListener('focusin', drawTools);
 document.addEventListener('focusout', () => setTimeout(drawTools));
 // Pressing a button keeps your place in the words, and stops the screen shifting mid-tap.
 document.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
 $('tools').addEventListener('click', (e) => {
-  const tool = e.target.closest('button')?.dataset.tool;
-  if (!tool) return;
+  const { tool, mark } = e.target.closest('button')?.dataset ?? {};
+  if (!tool && !mark) return;
   if (!writing()) $('text').focus();
-  apply[tool]();
+  if (tool === 'highlight') { showMarks(true); return; }
+  if (mark) { apply.highlight(Number(mark)); showMarks(false); } else apply[tool]();
   readFields();
   drawTools();
 });
@@ -334,7 +340,7 @@ function followWords() {
   if (spot.bottom > view.bottom - 16) $('scroll').scrollTop += spot.bottom - view.bottom + 40;
   else if (spot.top < view.top) $('scroll').scrollTop -= view.top - spot.top + 16;
 }
-$('editor').addEventListener('input', () => requestAnimationFrame(followWords));
+$('editor').addEventListener('input', () => { showMarks(false); requestAnimationFrame(followWords); });
 
 const screenView = window.visualViewport;
 function fitKeyboard() {
