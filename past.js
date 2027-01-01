@@ -25,7 +25,7 @@ export function setUp(helpers) {
   $('search').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('search').blur(); });
   $('save-backup').addEventListener('click', async () => {
     tell('');
-    if (await saveBackup(notes, help)) { drawBackup(); tell('Backup made.'); }
+    if (await saveBackup(notes, help)) drawBackup();
   });
   $('restore').addEventListener('click', () => $('restore-file').click());
   $('restore-file').addEventListener('change', async () => {
@@ -80,13 +80,10 @@ export function drawPast() {
 }
 
 function drawBackup() {
-  const at = lastBackup(), since = notes.filter((s) => s.updatedAt > at).length;
-  const when = at && help.show(new Date(at), { day: 'numeric', month: 'long', year: 'numeric' });
+  const at = lastBackup();
   // Never make a backup that looks whole but is not.
   $('save-backup').disabled = !complete || !notes.length;
-  $('backup-info').textContent = (!at ? 'No backup yet.'
-    : `Last backup ${when}. ${since ? `${since === 1 ? '1 note' : `${since} notes`} changed since.` : 'Everything is in it.'}`)
-    + ' The file can be read by anyone who has it, so keep it somewhere private.';
+  $('backup-info').textContent = at ? `Last saved ${help.show(new Date(at), { day: 'numeric', month: 'long', year: 'numeric' })}` : '';
 }
 
 function drawMonth(now) {

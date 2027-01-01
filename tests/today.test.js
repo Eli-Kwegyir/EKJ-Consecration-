@@ -355,12 +355,12 @@ test('backup: save, lose everything, restore it all', async ({ page, context, sh
   await seedRich(page);
   await page.click('#all');
   await page.waitForSelector('#past:not([hidden])');
-  assert.match(await info(page), /^No backup yet/);
+  assert.equal(await info(page), '');
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#save-backup')]);
   assert.equal(download.suggestedFilename(), 'consecration-backup-2027-01-01.html');
   const file = await download.path(), before = await everything(page);
   assert.equal(before.length, 7);
-  assert.match(await info(page), /^Last backup 1 January 2027\. Everything is in it/);
+  assert.match(await info(page), /^Last saved 1 January 2027$/);
   await shot('backup');
   // The file reads as a document, with nothing in it able to run
   const reader = await context.newPage();
@@ -407,7 +407,6 @@ test('restoring never replaces newer words, and refuses other files', async ({ p
   await page.click('#done');
   await page.click('#all');
   await page.waitForSelector('#past:not([hidden])');
-  assert.match(await info(page), /1 note changed since/);
   assert.equal(await give(html), 'Nothing to restore. 6 notes already here.');
   assert((await everything(page)).some((s) => s.text === 'Newer words'));
   const same = JSON.stringify(await everything(page));
@@ -422,10 +421,10 @@ test('on the phone, the backup goes to the share sheet', async ({ page }) => {
   await page.click('#all');
   await page.waitForSelector('#past:not([hidden])');
   await page.click('#save-backup');
-  assert.match(await info(page), /^No backup yet/); // cancelled, so not counted
+  assert.equal(await info(page), ''); // cancelled, so not counted
   await page.evaluate(() => { window.cancel = false; });
   await page.click('#save-backup');
-  await page.waitForFunction(() => document.getElementById('backup-result').textContent === 'Backup made.');
+  await page.waitForFunction(() => document.getElementById('backup-info').textContent === 'Last saved 1 January 2027');
   assert.deepEqual(await page.evaluate(() => window.sharedFile), ['consecration-backup-2027-01-01.html', 'text/html']);
 }, async (page) => {
   await standalone(page);
